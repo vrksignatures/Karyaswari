@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from karya_studio.choreography import export_timeline_for_resolve
+from karya_studio.clip_cache import ClipAnalysisCache
+from karya_studio.learning_vault import LearningVault
 from karya_studio.link_manager import LinkManager
 from karya_studio.pipeline.gpu_scheduler import SerializedGpuScheduler
 from karya_studio.pipeline.orchestrator import run_specialized_pipeline
@@ -365,6 +367,9 @@ def plan_autonomous_edit(
     story_prompt: str = "",
     scheduler: Optional[SerializedGpuScheduler] = None,
     ollama_base_url: str = LOCAL_OLLAMA_BASE,
+    clip_cache: Optional[ClipAnalysisCache] = None,
+    learning_vault: Optional[LearningVault] = None,
+    project_id: str = "default_project",
 ) -> Dict[str, Any]:
     """Run the 6-Stage Specialized Offline Pipeline to plan an autonomous edit."""
     return run_specialized_pipeline(
@@ -374,6 +379,9 @@ def plan_autonomous_edit(
         story_prompt=story_prompt,
         scheduler=scheduler,
         ollama_base_url=ollama_base_url,
+        clip_cache=clip_cache,
+        learning_vault=learning_vault,
+        project_id=project_id,
     )
 
 

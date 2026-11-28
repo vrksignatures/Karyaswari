@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from gate1_resolve_proof.media_probe import probe_media_file
+from karya_studio.clip_cache import ClipAnalysisCache
 
 LOCAL_OLLAMA_BASE = "http://127.0.0.1:11434"
 
@@ -102,29 +103,51 @@ def _ollama_generate_json(
 def run_technical_probe_stage(
     clips: List[Dict[str, Any]],
     using_demo_footage: bool = False,
+    clip_cache: Optional[ClipAnalysisCache] = None,
 ) -> Dict[str, Any]:
     has_ffprobe = shutil.which("ffprobe") is not None
     warnings: List[str] = []
     probed_count = 0
+    cache_hits = 0
     enriched: List[Dict[str, Any]] = []
 
     for clip in clips:
         item = dict(clip)
         src = str(item.get("source_path") or "")
         exists = bool(src) and Path(src).exists()
-        if not using_demo_footage and has_ffprobe and exists:
+
+        # Check persistent SQLite Clip Analysis Cache first (keyed by path + size + mtime)
+        cached_probe = None
+        if not using_demo_footage and exists and clip_cache is not None:
+            cached = clip_cache.get(src)
+            if cached and cached.get("probe"):
+                cached_probe = cached["probe"]
+
+        if cached_probe:
+            item.update(cached_probe)
+            item["ffprobe_verified"] = True
+            item["cache_hit"] = True
+            probed_count += 1
+            cache_hits += 1
+        elif not using_demo_footage and has_ffprobe and exists:
             try:
                 meta = probe_media_file(src)
-                item["duration_sec"] = round(max(0.5, float(meta.duration_sec or item.get("duration_sec", 4.0))), 3)
-                item["fps"] = round(float(meta.video_fps_float or 24.0), 3)
-                item["width"] = int(meta.width or 1920)
-                item["height"] = int(meta.height or 1080)
-                item["audio_channels"] = int(meta.audio_channels or 0)
-                item["audio_channel_layout"] = meta.audio_channel_layout or "none"
-                item["is_vfr"] = bool(meta.is_vfr)
-                item["rotation_degrees"] = int(meta.rotation_degrees or 0)
-                item["start_timecode"] = meta.start_timecode
+                probe_data = {
+                    "duration_sec": round(max(0.5, float(meta.duration_sec or item.get("duration_sec", 4.0))), 3),
+                    "fps": round(float(meta.video_fps_float or 24.0), 3),
+                    "width": int(meta.width or 1920),
+                    "height": int(meta.height or 1080),
+                    "audio_channels": int(meta.audio_channels or 0),
+                    "audio_channel_layout": meta.audio_channel_layout or "none",
+                    "is_vfr": bool(meta.is_vfr),
+                    "rotation_degrees": int(meta.rotation_degrees or 0),
+                    "start_timecode": meta.start_timecode,
+                }
+                item.update(probe_data)
                 item["ffprobe_verified"] = True
+                item["cache_hit"] = False
+                if clip_cache is not None:
+                    clip_cache.put(src, probe=probe_data)
                 probed_count += 1
                 for w in meta.warnings:
                     warnings.append(f"{item['name']}: {w}")
@@ -137,8 +160,8 @@ def run_technical_probe_stage(
 
     if probed_count > 0:
         status = "completed"
-        engine = "ffprobe (exact rational FPS/TC/channels)"
-        summary = f"Probed {probed_count}/{len(enriched)} real clips via ffprobe."
+        engine = "ffprobe + sqlite_clip_cache" if cache_hits else "ffprobe (exact rational FPS/TC/channels)"
+        summary = f"Probed {probed_count}/{len(enriched)} real clips ({cache_hits} from cache)."
     elif using_demo_footage:
         status = "fallback"
         engine = "sample_cinema_metadata"
@@ -146,7 +169,7 @@ def run_technical_probe_stage(
     else:
         status = "fallback"
         engine = "file_inventory_only (ffprobe absent)"
-        summary = f"Indexed {len(enriched)} disk clips without ffprobe (conservative defaults applied)."
+        summary = f"Indexed all {len(enriched)} disk clips without ffprobe (no clip cap; conservative defaults applied)."
 
     return {
         "stage_status": status,
@@ -154,6 +177,7 @@ def run_technical_probe_stage(
         "summary": summary,
         "clips": enriched,
         "probed_count": probed_count,
+        "cache_hits": cache_hits,
         "warnings": warnings,
     }
 
@@ -464,13 +488,54 @@ def run_vision_keyframe_stage(
     clips: List[Dict[str, Any]],
     using_demo_footage: bool = False,
     ollama_base_url: str = LOCAL_OLLAMA_BASE,
+    clip_cache: Optional[ClipAnalysisCache] = None,
 ) -> Dict[str, Any]:
     """
     Multi-frame visual understanding via local Ollama qwen2.5vl:7b (3 keyframes/clip,
     keep_alive=0 to flush 12 GB VRAM before Stage 5 LLM loads).
+    No artificial 8-clip cap: iterates all real clips using ClipAnalysisCache so unchanged
+    files skip redundant GPU inference.
     """
+    real_clips = [c for c in clips if not using_demo_footage and Path(str(c.get("source_path") or "")).exists()]
+    if not real_clips:
+        return {
+            "stage_status": "skipped",
+            "engine_used": "ollama qwen2.5vl:7b (awaiting real footage)",
+            "summary": "Skipped — no mounted on-disk video files available to extract keyframes.",
+            "visual_notes": {},
+            "vram_released": True,
+        }
+
+    notes: Dict[str, Dict[str, Any]] = {}
+    uncached: List[Dict[str, Any]] = []
+    cache_hits = 0
+    for clip in real_clips:
+        cached = clip_cache.get(str(clip["source_path"])) if clip_cache is not None else None
+        if cached and cached.get("vision"):
+            notes[clip["id"]] = cached["vision"]
+            cache_hits += 1
+        else:
+            uncached.append(clip)
+
+    if not uncached and notes:
+        return {
+            "stage_status": "completed",
+            "engine_used": "sqlite_clip_cache (cached qwen2.5vl:7b notes)",
+            "summary": f"Reused cached visual analysis for all {cache_hits} unchanged clip(s) (0s GPU time).",
+            "visual_notes": notes,
+            "vram_released": True,
+        }
+
     ok, models, err = list_local_ollama_models(base_url=ollama_base_url)
     if not ok:
+        if notes:
+            return {
+                "stage_status": "fallback",
+                "engine_used": f"sqlite_clip_cache partial ({cache_hits} cached; Ollama offline)",
+                "summary": f"Used {cache_hits} cached vision notes; Ollama offline for remaining {len(uncached)} clip(s).",
+                "visual_notes": notes,
+                "vram_released": True,
+            }
         return {
             "stage_status": "skipped",
             "engine_used": "ollama qwen2.5vl:7b (offline)",
@@ -485,22 +550,11 @@ def run_vision_keyframe_stage(
             "stage_status": "skipped",
             "engine_used": "ollama (qwen2.5vl:7b not pulled)",
             "summary": f"Skipped — Ollama is running, but qwen2.5vl:7b was not found in local tags ({', '.join(models[:5])}).",
-            "visual_notes": {},
+            "visual_notes": notes,
             "vram_released": True,
         }
 
-    real_clips = [c for c in clips if not using_demo_footage and Path(str(c.get("source_path") or "")).exists()]
-    if not real_clips:
-        return {
-            "stage_status": "skipped",
-            "engine_used": f"ollama {vision_model} (awaiting real footage)",
-            "summary": f"Ollama {vision_model} detected, but no mounted video files available to extract keyframes.",
-            "visual_notes": {},
-            "vram_released": True,
-        }
-
-    notes: Dict[str, Dict[str, Any]] = {}
-    for clip in real_clips[:8]:
+    for clip in uncached:
         kfs = _extract_multi_keyframes_b64(Path(clip["source_path"]), float(clip.get("duration_sec", 4.0)))
         if not kfs:
             continue
@@ -518,6 +572,8 @@ def run_vision_keyframe_stage(
                 keep_alive=0,
             )
             notes[clip["id"]] = res
+            if clip_cache is not None:
+                clip_cache.put(str(clip["source_path"]), vision=res)
         except Exception:
             continue
 
@@ -533,7 +589,7 @@ def run_vision_keyframe_stage(
     return {
         "stage_status": "completed",
         "engine_used": f"ollama {vision_model} (multi-keyframe, keep_alive=0 VRAM freed)",
-        "summary": f"Visually analyzed {len(notes)} clip(s) across 3 keyframes each via local {vision_model}.",
+        "summary": f"Visually analyzed {len(notes)} clip(s) ({cache_hits} cached, {len(notes) - cache_hits} fresh) via {vision_model}.",
         "visual_notes": notes,
         "vram_released": True,
     }
@@ -594,6 +650,7 @@ def run_director_reasoning_stage(
     creative_mode: str,
     story_prompt: str = "",
     ollama_base_url: str = LOCAL_OLLAMA_BASE,
+    vault_principles: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Runs local Ollama qwen2.5:14b (or qwen2.5:7b) on the compact structured dossier from Stages 1–4.
@@ -635,6 +692,15 @@ def run_director_reasoning_stage(
         "user_direction": story_prompt,
         "audio_bpm": (audio_analysis or {}).get("estimated_bpm"),
         "audio_beat_count": len((audio_analysis or {}).get("beat_peaks_sec") or []),
+        "learning_vault_principles": [
+            {
+                "bucket": vp.get("bucket"),
+                "title": vp.get("title"),
+                "principle": vp.get("principle_text"),
+                "source": vp.get("source_label"),
+            }
+            for vp in (vault_principles or [])[:5]
+        ],
         "clips": [
             {
                 "id": c["id"],

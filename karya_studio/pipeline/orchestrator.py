@@ -17,6 +17,8 @@ from karya_studio.choreography import (
     apply_choreography_plan_headless,
     get_sample_clips,
 )
+from karya_studio.clip_cache import ClipAnalysisCache
+from karya_studio.learning_vault import LearningVault
 from karya_studio.link_manager import LinkManager
 from karya_studio.pipeline.gpu_scheduler import (
     PipelineCancelledError,
@@ -176,6 +178,9 @@ def run_specialized_pipeline(
     ollama_base_url: str = LOCAL_OLLAMA_BASE,
     repo_root: Optional[Path] = None,
     whisper_model_dir: Optional[Path] = None,
+    clip_cache: Optional[ClipAnalysisCache] = None,
+    learning_vault: Optional[LearningVault] = None,
+    project_id: str = "default_project",
 ) -> Dict[str, Any]:
     """
     Execute the full 6-stage Specialized Offline Pipeline with strict 12 GB VRAM serialization.
@@ -208,9 +213,10 @@ def run_specialized_pipeline(
     ]
 
     if real_videos:
+        # No artificial clip-count cap: index all discovered videos from Temporary links
         seed_clips = [
             {
-                "id": f"disk_clip_{idx:02d}",
+                "id": f"disk_clip_{idx:03d}",
                 "name": entry["name"],
                 "source_path": entry["path"],
                 "duration_sec": 4.0,
@@ -228,7 +234,7 @@ def run_specialized_pipeline(
                 "dialogue_snippet": "",
                 "is_demo_sample": False,
             }
-            for idx, entry in enumerate(real_videos[:16], start=1)
+            for idx, entry in enumerate(real_videos, start=1)
         ]
     else:
         using_demo_footage = True
@@ -238,13 +244,21 @@ def run_specialized_pipeline(
         else:
             warnings.append("Temporary links point to virtual demo/unmounted paths on this OS; running preview with sample cinema clips.")
 
+    vault_hits: List[Dict[str, Any]] = []
+    if learning_vault is not None:
+        vault_hits = learning_vault.search_relevant_principles(
+            f"{creative_mode} {story_prompt}",
+            include_project_id=project_id,
+            limit=5,
+        )
+
     try:
-        # STAGE 1 (CPU): Technical Probe
+        # STAGE 1 (CPU): Technical Probe (with persistent SQLite Clip Analysis Cache)
         s1 = sched.run_stage(
             "s1_probe",
-            lambda: run_technical_probe_stage(seed_clips, using_demo_footage=using_demo_footage),
+            lambda: run_technical_probe_stage(seed_clips, using_demo_footage=using_demo_footage, clip_cache=clip_cache),
             uses_gpu=False,
-            specialist_label="ffprobe",
+            specialist_label="ffprobe + clip_cache",
         )
         clips = s1["clips"]
         warnings.extend(s1.get("warnings") or [])
@@ -279,6 +293,7 @@ def run_specialized_pipeline(
                 clips,
                 using_demo_footage=using_demo_footage,
                 ollama_base_url=ollama_base_url,
+                clip_cache=clip_cache,
             ),
             uses_gpu=True,
             specialist_label="Ollama qwen2.5vl:7b",
@@ -297,6 +312,7 @@ def run_specialized_pipeline(
                 creative_mode=creative_mode,
                 story_prompt=story_prompt,
                 ollama_base_url=ollama_base_url,
+                vault_principles=vault_hits,
             ),
             uses_gpu=True,
             specialist_label="Ollama qwen2.5:14b",
@@ -410,6 +426,18 @@ def run_specialized_pipeline(
             "reasoning_engine": s5["engine_used"],
             "audio_rhythm": audio_analysis,
             "linked_assets_used": support,
+            "indexed_clip_count": len(clips),
+            "selected_clip_count": len(s6["selected_clips"]),
+            "influenced_by_vault_entries": [
+                {
+                    "id": v["id"],
+                    "bucket": v["bucket"],
+                    "title": v["title"],
+                    "citation": f"{v['source_label']}" + (f" ({v['source_locator']})" if v["source_locator"] else ""),
+                }
+                for v in vault_hits
+            ],
+            "cache_stats": clip_cache.stats() if clip_cache is not None else None,
             "warnings": warnings,
         },
         "clips": s6["selected_clips"],
