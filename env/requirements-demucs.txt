@@ -1,0 +1,8 @@
+# Karya Creative Suite — Isolated Music Stem Separation Worker (.venv_demucs)
+# Note: Demucs is primarily for music stem separation (vocals/drums/bass/other),
+# not guaranteed production dialogue isolation. Run serialized on 12 GB VRAM.
+# Install CUDA-matched PyTorch in this venv per NVIDIA RTX 3060 driver before/with demucs.
+
+demucs>=4.0.1,<5.0.0
+soundfile>=0.12.1,<0.14.0
+numpy>=1.26.4,<2.0.0

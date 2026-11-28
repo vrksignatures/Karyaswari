@@ -1,0 +1,8 @@
+# Karya Creative Suite — Isolated DeepFilterNet Speech Denoising Worker (.venv_deepfilternet)
+# IMPORTANT: Pinned strictly to numpy<2.0 to avoid conflict with global NumPy 2.4.6.
+# DeepFilterNet denoises speech; it does NOT separate dialogue from a full music mix.
+# Resample inputs to 48 kHz mono/stereo float PCM as required by DeepFilterNet.
+
+numpy>=1.24.0,<2.0.0
+deepfilternet>=0.5.6,<0.6.0
+soundfile>=0.12.1,<0.14.0

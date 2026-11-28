@@ -1,0 +1,7 @@
+# Karya Creative Suite — Isolated Offline Speech Transcription Worker (.venv_whisper)
+# Runs out-of-process under Karya's serialized 12 GB VRAM GPU queue.
+# Expects a pre-downloaded local CTranslate2 Whisper directory (no runtime internet downloads).
+
+faster-whisper>=1.0.3,<2.0.0
+ctranslate2>=4.4.0,<5.0.0
+numpy>=1.26.4,<2.3.0
