@@ -28,6 +28,7 @@ from karya_studio.choreography import (
     get_sample_clips,
 )
 from karya_studio.link_manager import LinkManager
+from karya_studio.pipeline.gpu_scheduler import get_global_gpu_scheduler
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 EXPORTS_DIR = Path(__file__).resolve().parent.parent / "workspace_data" / "resolve_exports"
@@ -139,6 +140,9 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
         if route == "/api/links":
             self._send_json(self._lm.list_links())
             return
+        if route == "/api/pipeline/status":
+            self._send_json({"ok": True, "pipeline": get_global_gpu_scheduler().get_status()})
+            return
 
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -189,8 +193,13 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
                 target_duration_sec=dur,
                 creative_mode=mode,
                 story_prompt=prompt,
+                scheduler=get_global_gpu_scheduler(),
             )
             self._send_json(res)
+            return
+
+        if route == "/api/pipeline/cancel":
+            self._send_json({"ok": True, "pipeline": get_global_gpu_scheduler().cancel_current()})
             return
 
         if route == "/api/choreography/plan":

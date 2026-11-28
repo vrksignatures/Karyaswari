@@ -1,32 +1,25 @@
 """
 Karya's Studio — Autonomous Discovery & Duration-Budgeted Director (100% Offline).
 
-Handles the open-ended workflow where the user links raw footage folders + optional audio
-(Temporary Links) alongside Permanent Vault links (LUTs, Transitions, SFX, Primary Music),
-picks a Target Duration (30s / 60s / 120s / custom), and lets Karya decide what meaningful
-edit can be built — then outputs atomic Visible Choreography actions AND a verified
-DaVinci Resolve Studio 21.1 XML/OTIO handoff package.
-
-Offline-First Guarantee:
-  - Zero cloud APIs (no Gemini / OpenAI / Anthropic calls).
-  - Probes real files locally via ffprobe when available; honestly flags 'file_inventory_only'
-    when ffprobe is absent instead of fabricating technical specs.
-  - Designed to hook into local Ollama (qwen2.5vl:7b + qwen2.5:14b) and faster-whisper in Gate 2;
-    reports 'deterministic_offline_planner' candidly when Ollama is not running.
+Delegates directly to the 6-Stage Specialized Offline Pipeline (karya_studio/pipeline/)
+so every autonomous edit benefits from:
+  1. Technical probe (ffprobe)
+  2. Dialogue transcription (isolated .venv_whisper faster-whisper, exclusive GPU slot)
+  3. Audio rhythm & beat peaks (stdlib WAV PCM RMS / FFmpeg decode)
+  4. Multi-frame visual understanding (local Ollama qwen2.5vl:7b, keep_alive=0)
+  5. Editorial story reasoning (local Ollama qwen2.5:14b + strict validator, or deterministic fallback)
+  6. Visible On-Screen Auto-Editor Choreography + Gate 1 Resolve Studio 21.1 XML/OTIO export
 """
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from gate1_resolve_proof.media_probe import probe_media_file
-from karya_studio.choreography import (
-    apply_choreography_plan_headless,
-    export_timeline_for_resolve,
-    get_sample_clips,
-)
+from karya_studio.choreography import export_timeline_for_resolve
 from karya_studio.link_manager import LinkManager
+from karya_studio.pipeline.gpu_scheduler import SerializedGpuScheduler
+from karya_studio.pipeline.orchestrator import run_specialized_pipeline
+from karya_studio.pipeline.stages import LOCAL_OLLAMA_BASE
 
 DURATION_PRESETS: Dict[int, Dict[str, Any]] = {
     30: {
@@ -65,79 +58,6 @@ def _preset_for_duration(target_duration_sec: int) -> Dict[str, Any]:
     return base
 
 
-def _build_clip_candidates_from_disk(
-    video_entries: List[Dict[str, Any]],
-    max_clips: int = 16,
-) -> Dict[str, Any]:
-    """
-    Convert real on-disk video files from Temporary Links into clip candidates.
-    Uses real ffprobe when present; falls back cleanly with honest probe_mode reporting.
-    """
-    has_ffprobe = shutil.which("ffprobe") is not None
-    clips: List[Dict[str, Any]] = []
-    warnings: List[str] = []
-
-    palettes = [
-        ["#1d2b3a", "#3c526b", "#c58f5b"],
-        ["#2e1e16", "#8c4f2b", "#f2b866"],
-        ["#1f1722", "#6d2932", "#e59866"],
-        ["#0e1f26", "#1d4e5f", "#4cc9f0"],
-        ["#1a120b", "#7a3b12", "#f5a623"],
-    ]
-
-    for idx, entry in enumerate(video_entries[:max_clips], start=1):
-        fpath = entry["path"]
-        dur = 4.0
-        fps = 24.0
-        width = 1920
-        height = 1080
-        audio_ch = 2
-        audio_layout = "stereo"
-        probed = False
-
-        if has_ffprobe:
-            try:
-                meta = probe_media_file(fpath)
-                dur = max(0.5, float(meta.duration_sec or 4.0))
-                fps = float(meta.video_fps_float or 24.0)
-                width = int(meta.width or 1920)
-                height = int(meta.height or 1080)
-                audio_ch = int(meta.audio_channels or 0)
-                audio_layout = meta.audio_channel_layout or ("stereo" if audio_ch == 2 else "none")
-                probed = True
-                for w in meta.warnings:
-                    warnings.append(f"{entry['name']}: {w}")
-            except Exception as exc:
-                warnings.append(f"{entry['name']}: ffprobe failed ({exc}); using conservative metadata.")
-
-        clips.append({
-            "id": f"disk_clip_{idx:02d}",
-            "name": entry["name"],
-            "source_path": fpath,
-            "duration_sec": round(dur, 3),
-            "fps": round(fps, 3),
-            "width": width,
-            "height": height,
-            "audio_channels": audio_ch,
-            "audio_channel_layout": audio_layout,
-            "shot_type": "Linked Disk Footage",
-            "story_role": f"Discovered from {entry.get('link_label', 'Temporary Folder')}",
-            "mood": "Real linked footage",
-            "intentional_blur": False,
-            "palette": palettes[(idx - 1) % len(palettes)],
-            "prop_label": entry["name"],
-            "dialogue_snippet": "(Local Whisper transcript runs in Gate 2 on GPU)",
-            "is_demo_sample": False,
-            "ffprobe_verified": probed,
-        })
-
-    return {
-        "clips": clips,
-        "probe_mode": "ffprobe_verified" if has_ffprobe else "file_inventory_only",
-        "warnings": warnings,
-    }
-
-
 def _select_supporting_assets(scan: Dict[str, Any]) -> Dict[str, Any]:
     """
     Resolve which Temporary and Permanent linked assets are used to fulfill the edit:
@@ -149,7 +69,12 @@ def _select_supporting_assets(scan: Dict[str, Any]) -> Dict[str, Any]:
     perm_links = links["permanent"]
     temp_links = links["temporary"]
 
-    def _first_asset_or_virtual(real_list: List[Dict[str, Any]], link_pool: List[Dict[str, Any]], cat: str, virtual_name: str) -> Optional[Dict[str, Any]]:
+    def _first_asset_or_virtual(
+        real_list: List[Dict[str, Any]],
+        link_pool: List[Dict[str, Any]],
+        cat: str,
+        virtual_name: str,
+    ) -> Optional[Dict[str, Any]]:
         if real_list:
             top = real_list[0]
             return {
@@ -170,7 +95,6 @@ def _select_supporting_assets(scan: Dict[str, Any]) -> Dict[str, Any]:
             }
         return None
 
-    # Prefer temporary session audio; fall back to permanent primary music vault
     temp_audio = _first_asset_or_virtual(inv["temp_audios"], temp_links, "session_audio", "Session_Audio_Bed.wav")
     perm_music = _first_asset_or_virtual(inv["perm_music_vault"], perm_links, "music_vault", "Primary_Vault_Cinema_Underscore.wav")
     chosen_audio = temp_audio or perm_music
@@ -191,70 +115,39 @@ def _select_supporting_assets(scan: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def plan_autonomous_edit(
-    link_manager: LinkManager,
-    target_duration_sec: int = 60,
-    creative_mode: str = "auto_discover",
-    story_prompt: str = "",
-) -> Dict[str, Any]:
+def _build_deterministic_actions(
+    selected_clips: List[Dict[str, Any]],
+    preset: Dict[str, Any],
+    creative_mode: str,
+    support: Dict[str, Any],
+    audio_analysis: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, str, List[Dict[str, Any]]]:
     """
-    Scan Permanent + Temporary links, discover available raw clips + supporting audio/LUTs/SFX,
-    compute an honest duration-budgeted editorial plan, and emit Visible Choreography EditActions.
+    Transparent deterministic offline planner used when local Ollama is offline
+    or when Exact Instruction Mode forbids LLM creative overrides.
     """
-    preset = _preset_for_duration(target_duration_sec)
     target_sec = int(preset["target_duration_sec"])
-    scan = link_manager.scan_all_linked_resources()
-    support = _select_supporting_assets(scan)
+    bpm_note = ""
+    if audio_analysis and audio_analysis.get("estimated_bpm"):
+        bpm_note = f" Synced to measured audio cadence (~{audio_analysis['estimated_bpm']} BPM, {len(audio_analysis.get('beat_peaks_sec') or [])} peaks)."
 
-    real_videos = scan["inventory"]["temp_videos"]
-    using_demo_footage = False
-    probe_mode = "demo_sample_clips"
-    warnings: List[str] = []
-
-    if real_videos:
-        built = _build_clip_candidates_from_disk(real_videos)
-        clips = built["clips"]
-        probe_mode = built["probe_mode"]
-        warnings.extend(built["warnings"])
-    else:
-        using_demo_footage = True
-        clips = get_sample_clips()
-        if scan["links"]["temporary_count"] == 0:
-            warnings.append(
-                "No Temporary Raw Footage folder is linked yet; previewing Autonomous Director with Karya's 5 sample cinema clips."
-            )
-        else:
-            warnings.append(
-                "Temporary links currently point to virtual demo paths (or folders not mounted on this OS); using sample cinema clips for live choreography preview."
-            )
-
-    raw_total_sec = round(sum(float(c.get("duration_sec", 3.0)) for c in clips), 2)
-    if raw_total_sec < target_sec:
-        warnings.append(
-            f"Available source footage totals {raw_total_sec:.1f}s vs requested {target_sec}s target. "
-            "Karya will never silently loop clips; building the strongest non-repeating cut within real source handles."
-        )
-
-    # Choose effective editorial strategy when user selects "auto_discover"
     effective_mode = creative_mode
-    discovery_rationale = ""
     if creative_mode == "auto_discover":
         if target_sec <= 40:
             effective_mode = "glorification_aura"
-            discovery_rationale = (
+            rationale = (
                 f"Auto-Discovered for {target_sec}s: High-impact opening hook + punchy rhythmic cuts + 1.28x hero framing "
-                "designed to hold viewer retention in a short 30s runtime."
+                f"designed to hold viewer retention in a brisk {target_sec}s cut.{bpm_note}"
             )
         else:
             effective_mode = "suspense_twist"
-            discovery_rationale = (
+            rationale = (
                 f"Auto-Discovered for {target_sec}s: Cold-open narrative hook (last clip → #1), circular finale callback "
-                "(first clip → last), checkerboarded A2 J-cut dialogue lead, and gentle exposure finishing."
+                f"(first clip → last), handle-safe A2 J-cut dialogue lead, and gentle exposure finishing.{bpm_note}"
             )
     else:
-        discovery_rationale = f"User selected '{creative_mode}' mode budgeted toward a {target_sec}s runtime target."
+        rationale = f"User selected '{creative_mode}' mode budgeted toward a {target_sec}s runtime target.{bpm_note}"
 
-    # Build atomic Visible Choreography EditActions budgeted to target_duration_sec
     actions: List[Dict[str, Any]] = []
     step = 0
 
@@ -269,26 +162,13 @@ def plan_autonomous_edit(
             **payload,
         })
 
-    # Respect duration budget by selecting enough clips to fit target_sec (never silently dropping below 3 if available)
-    selected_clips: List[Dict[str, Any]] = []
-    budget_used = 0.0
-    for c in clips:
-        dur = float(c.get("duration_sec", 3.0))
-        if len(selected_clips) >= 3 and budget_used + min(dur, preset["target_shot_sec"]) > target_sec:
-            break
-        selected_clips.append(c)
-        budget_used += dur
-
-    # Phase 1: Visibly link & import clips from Temporary Folder onto V1
     for idx, c in enumerate(selected_clips):
         dur = float(c.get("duration_sec", 3.0))
-        # For tight 30s cuts with long clips, trim smartly toward target_shot_sec while leaving head handles
         planned_in = 0.0
         planned_out = dur
         if dur > preset["target_shot_sec"] + 1.2 and effective_mode != "exact_obey":
             planned_in = round(min(0.6, dur * 0.15), 2)
             planned_out = round(min(dur, planned_in + preset["target_shot_sec"]), 2)
-
         add(
             "import_clip",
             f"Linking {c['name']} → V1 ({target_sec}s plan)",
@@ -308,7 +188,7 @@ def plan_autonomous_edit(
             clip_id=selected_clips[0]["id"],
             marker_name="Exact Obey Verified",
             marker_color="GREEN",
-            comment="Autonomous discovery respected Exact Obey mode.",
+            comment="Specialized pipeline respected Exact Obey mode.",
         )
     elif effective_mode == "suspense_twist" and n >= 3:
         last_clip = selected_clips[-1]
@@ -391,11 +271,10 @@ def plan_autonomous_edit(
             halation=0.16,
         )
     elif n >= 3:
-        # glorification_aura (default for brisk 30s cuts)
         lead_idx = 3 if n >= 4 else 1
         add(
             "reorder_clip",
-            f"30s Rhythm Build: Moving {selected_clips[lead_idx]['name']} → #1",
+            f"{target_sec}s Rhythm Build: Moving {selected_clips[lead_idx]['name']} → #1",
             "Opening on high-energy motion beat for immediate retention.",
             clip_id=selected_clips[lead_idx]["id"],
             from_index=lead_idx,
@@ -404,7 +283,7 @@ def plan_autonomous_edit(
         )
         add(
             "reorder_clip",
-            f"30s Drop: Sliding {selected_clips[-1]['name']} → #2 Hero Entry",
+            f"{target_sec}s Drop: Sliding {selected_clips[-1]['name']} → #2 Hero Entry",
             "Bringing the strongest close-up into beat #2 for rapid impact.",
             clip_id=selected_clips[-1]["id"],
             from_index=n - 1,
@@ -414,7 +293,7 @@ def plan_autonomous_edit(
         add(
             "apply_zoom",
             "Adding 1.28× impact zoom punch-in",
-            "Framing hero entry tighter for 30s energy arc.",
+            "Framing hero entry tighter for energetic pacing.",
             clip_id=selected_clips[-1]["id"],
             zoom=1.28,
             pan_y=-3,
@@ -455,7 +334,6 @@ def plan_autonomous_edit(
             duration_sec=1.3,
         )
 
-    # Record explicit markers for linked Temporary Audio / Permanent Vault Assets used!
     asset_summary_parts = []
     if support["audio_bed"]:
         asset_summary_parts.append(f"Audio ({support['audio_bed']['tier']}): {support['audio_bed']['name']}")
@@ -477,40 +355,26 @@ def plan_autonomous_edit(
             comment=" | ".join(asset_summary_parts),
         )
 
-    plan = {
-        "ok": True,
-        "mode": effective_mode,
-        "requested_mode": creative_mode,
-        "mode_label": f"Autonomous Director — {preset['label']}",
-        "story_prompt": story_prompt,
-        "target_duration_sec": target_sec,
-        "action_count": len(actions),
-        "actions": actions,
-    }
+    return effective_mode, rationale, actions
 
-    headless_tl = apply_choreography_plan_headless(plan, clips=selected_clips)
-    achieved_sec = round(sum(float(c["duration_sec"]) for c in headless_tl["v1"]), 2)
-    headless_tl["name"] = f"Karya_Auto_{target_sec}s_{effective_mode}"
 
-    return {
-        "ok": True,
-        "autonomous_blueprint": {
-            "target_duration_sec": target_sec,
-            "preset_label": preset["label"],
-            "raw_source_total_sec": raw_total_sec,
-            "achieved_timeline_sec": achieved_sec,
-            "effective_mode": effective_mode,
-            "rationale": discovery_rationale,
-            "using_demo_footage": using_demo_footage,
-            "probe_mode": probe_mode,
-            "reasoning_engine": "deterministic_offline_planner (local Ollama qwen2.5vl:7b / qwen2.5:14b hook ready for Gate 2; zero cloud APIs)",
-            "linked_assets_used": support,
-            "warnings": warnings,
-        },
-        "clips": selected_clips,
-        "plan": plan,
-        "timeline_preview": headless_tl,
-    }
+def plan_autonomous_edit(
+    link_manager: LinkManager,
+    target_duration_sec: int = 60,
+    creative_mode: str = "auto_discover",
+    story_prompt: str = "",
+    scheduler: Optional[SerializedGpuScheduler] = None,
+    ollama_base_url: str = LOCAL_OLLAMA_BASE,
+) -> Dict[str, Any]:
+    """Run the 6-Stage Specialized Offline Pipeline to plan an autonomous edit."""
+    return run_specialized_pipeline(
+        link_manager=link_manager,
+        target_duration_sec=target_duration_sec,
+        creative_mode=creative_mode,
+        story_prompt=story_prompt,
+        scheduler=scheduler,
+        ollama_base_url=ollama_base_url,
+    )
 
 
 def export_autonomous_edit_for_resolve(
@@ -520,13 +384,15 @@ def export_autonomous_edit_for_resolve(
     creative_mode: str = "auto_discover",
     story_prompt: str = "",
 ) -> Dict[str, Any]:
-    """Convenience runner: plan autonomously and export real Gate 1 FCP7 XML + OTIO bundle."""
+    """Convenience runner: run Specialized Offline Pipeline and export Gate 1 FCP7 XML + OTIO."""
     planned = plan_autonomous_edit(
         link_manager=link_manager,
         target_duration_sec=target_duration_sec,
         creative_mode=creative_mode,
         story_prompt=story_prompt,
     )
+    if not planned.get("ok"):
+        return planned
     export_res = export_timeline_for_resolve(planned["timeline_preview"], out_dir)
     lut = planned["autonomous_blueprint"]["linked_assets_used"].get("lut")
     audio_bed = planned["autonomous_blueprint"]["linked_assets_used"].get("audio_bed")
@@ -537,6 +403,7 @@ def export_autonomous_edit_for_resolve(
 
     return {
         "ok": bool(export_res.get("ok")),
+        "pipeline_run": planned["pipeline_run"],
         "autonomous_blueprint": planned["autonomous_blueprint"],
         "export": export_res,
         "media_paths": media_paths,

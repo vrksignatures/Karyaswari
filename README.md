@@ -21,6 +21,7 @@ Offline-first filmmaking and post-production suite built around **DaVinci Resolv
 - [Gate 1 — DaVinci Resolve Studio 21.1 Round-Trip Proof Runbook](docs/GATE_1_RESOLVE_RUNBOOK.md)
 - [Visible On-Screen Auto-Editor Choreography Spec](docs/VISIBLE_AUTOMATION_SPEC.md)
 - [Always-on-Top Floating Widget, Two-Tier Zero-Copy Linker & Autonomous Director Spec](docs/AUTONOMOUS_LINKING_AND_DOCK_SPEC.md)
+- [6-Stage Specialized Offline Pipeline Spec (12 GB VRAM Serialized)](docs/SPECIALIZED_PIPELINE_SPEC.md)
 
 ## Quick Start on Windows 11 (After DaVinci Resolve Studio 21.1 Installs)
 

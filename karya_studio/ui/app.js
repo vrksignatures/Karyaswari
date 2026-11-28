@@ -1385,17 +1385,24 @@ async function runAutonomousDiscoveryLive() {
   LAST_AUTO_LUT_PATH = assets.lut?.path || null;
 
   const bpEl = document.getElementById("fd-blueprint");
+  const stages = data.pipeline_run?.stages || [];
   if (bpEl) {
     bpEl.classList.remove("hidden");
+    const stageHtml = stages.map((st) => `
+      <div class="pipe-chip" title="${esc(st.engine_used)} — ${esc(st.detail)}">
+        <span>${esc(st.stage_id.toUpperCase())}${st.uses_gpu ? " [GPU]" : ""}</span>
+        <span class="st ${esc(st.status)}">${esc(st.status)}</span>
+      </div>
+    `).join("");
     bpEl.innerHTML = `
-      <strong>${esc(bp.preset_label)}</strong> (${esc(bp.effective_mode)})<br/>
+      <strong>${esc(bp.preset_label)}</strong> — <em>6-Stage Specialized Pipeline (12 GB VRAM Serialized)</em><br/>
       ${esc(bp.rationale)}<br/>
       <small>
         Source: ${bp.raw_source_total_sec}s → Cut: ${bp.achieved_timeline_sec}s •
         Audio: <code>${esc(assets.audio_bed ? assets.audio_bed.name : "Dialogue only")}</code> •
-        LUT: <code>${esc(assets.lut ? assets.lut.name : "None linked")}</code> •
-        Probe: <code>${esc(bp.probe_mode)}</code>
+        LUT: <code>${esc(assets.lut ? assets.lut.name : "None linked")}</code>
       </small>
+      <div class="pipe-grid">${stageHtml}</div>
     `;
   }
 
@@ -1438,8 +1445,8 @@ async function runAutonomousDiscoveryLive() {
   document.getElementById("btn-pause-choreo").textContent = "⏸ Pause";
 
   appendLog(
-    `Autonomous Director (${AUTO_TARGET_DURATION}s)`,
-    `${bp.rationale} | Engine: ${bp.reasoning_engine}`,
+    `6-Stage Specialized Pipeline (${AUTO_TARGET_DURATION}s)`,
+    stages.map((s) => `${s.stage_id}:${s.status}(${s.engine_used})`).join(" → ") || bp.rationale,
     "marker",
   );
   updateStepCounter();
