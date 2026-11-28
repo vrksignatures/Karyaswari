@@ -11,7 +11,11 @@ Karya never forces an editor into a single rigid import ritual. A user can start
 1. **Media Pool Import:** Import/link clips into Karya's Media Pool first, then manually or automatically assemble onto the timeline.
 2. **Direct-to-Timeline Drop:** Drop clips straight onto timeline track `V1` without manually staging them in the Media Pool first.
 3. **Always-on-Top Desktop Floating Widget (Zero-Copy Folder Linking beside Windows File Explorer):**
-   - While browsing drives in Windows Explorer / File Manager, Karya stays pinned as a lightweight **Always-on-Top Floating Widget** (`karya_studio/floating_dock.py` on Windows desktop + matching draggable dock inside the Companion UI).
+   - **Resolve-Bound Visibility Lifecycle (Strict User Rule):**
+     - The desktop Floating Widget is **NOT** permanently sitting over your desktop 24/7 when you aren't editing.
+     - It **appears ONLY when DaVinci Resolve Studio 21.1 is open/running** (`Resolve.exe` process active).
+     - **Minimizing DaVinci Resolve NEVER minimizes or hides the Floating Widget:** because it is an independent top-level always-on-top window (`-topmost True`, not a child/transient window of Resolve) driven strictly by Resolve's *process state* (not window focus/minimize state), when you minimize Resolve to browse Windows File Explorer / raw footage folders, the Floating Widget **stays pinned right on your desktop** so you can link folders effortlessly.
+     - When you **close/quit DaVinci Resolve completely** (`Resolve.exe` exits), the Floating Widget **automatically hides** (or closes cleanly) until the next time Resolve is opened.
    - Instead of importing files one by one, the user links entire folders (raw footage, messy disk dump, film folder, audio/music files) into the widget in one click.
 
 ---

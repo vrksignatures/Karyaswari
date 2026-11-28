@@ -1,24 +1,31 @@
 """
-Karya's Studio — Native Always-on-Top Desktop Floating Widget (Tkinter, Zero External Deps).
+Karya's Studio — Native Resolve-Bound Always-on-Top Desktop Floating Widget (Tkinter, Zero External Deps).
 
-Designed to sit pinned on top of Windows File Explorer / File Manager so the user never has
-to manually import files one by one:
-  - Link PERMANENT primary vault folders (LUTs, Transitions, SFX, Primary Music Vault).
-  - Link TEMPORARY project folders / audio files (Raw Footage, Film Dump, Session Audio).
-  - One-click Safe Reset clears ONLY Temporary links (never deletes user files on disk).
-  - Pick Target Duration (30s / 1m / 2m) and trigger Autonomous AI Discovery +
-    DaVinci Resolve Studio 21.1 auto-launch & timeline handoff.
+Strict Resolve-Bound Visibility Lifecycle (User Requirement):
+  1. Appears ONLY when DaVinci Resolve Studio 21.1 is open/running (`Resolve.exe` process active).
+     It does NOT sit over the desktop when you are not using DaVinci Resolve.
+  2. Minimizing DaVinci Resolve NEVER minimizes or hides this widget: it is an independent
+     top-level window (`-topmost True`, not owned by Resolve) driven by Resolve's PROCESS state,
+     not Resolve's window focus/minimize state — so when you minimize Resolve to check Windows
+     File Explorer / raw footage folders, the Floating Widget stays pinned right on your desktop.
+  3. When DaVinci Resolve is completely closed/exited (`Resolve.exe` ends), the Floating Widget
+     automatically hides (or exits if `--exit-on-resolve-close` is passed).
 
-Run on Windows 11:
+Run on Windows 11 (Resolve-Bound default):
   python -m karya_studio.floating_dock
+Run standalone for UI preview without Resolve open:
+  python -m karya_studio.floating_dock --standalone
 """
 from __future__ import annotations
 
 import argparse
+import platform
+import subprocess
 import threading
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from gate1_resolve_proof.resolve_bridge import launch_resolve_and_import
 from karya_studio.autonomous_director import export_autonomous_edit_for_resolve
@@ -27,7 +34,134 @@ from karya_studio.link_manager import LinkManager
 EXPORTS_DIR = Path(__file__).resolve().parent.parent / "workspace_data" / "resolve_exports"
 
 
-def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Optional[Path] = None) -> int:
+def is_davinci_resolve_running() -> bool:
+    """
+    Detect whether DaVinci Resolve's process is currently alive (regardless of whether
+    its window is focused, behind File Explorer, or minimized).
+    Zero extra packages required (uses built-in Windows `tasklist` / POSIX `pgrep`).
+    """
+    system = platform.system().lower()
+    try:
+        if system == "windows":
+            # CREATE_NO_WINDOW prevents flashing console windows during background polling
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            proc = subprocess.run(
+                ["tasklist", "/FI", "IMAGENAME eq Resolve.exe", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+                creationflags=creationflags,
+            )
+            return "resolve.exe" in (proc.stdout or "").lower()
+        if system == "darwin":
+            proc = subprocess.run(
+                ["pgrep", "-f", "-i", "DaVinci Resolve.app/Contents/MacOS/Resolve"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            )
+            return proc.returncode == 0
+        # Linux
+        proc = subprocess.run(
+            ["pgrep", "-f", "/opt/resolve/bin/resolve"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+@dataclass
+class LifecycleTickResult:
+    resolve_running: bool
+    dock_visible: bool
+    action: str  # "show" | "hide" | "stay_visible" | "stay_hidden" | "exit"
+    status_text: str
+
+
+class ResolveBoundDockController:
+    """
+    Deterministic window visibility state machine enforcing:
+      - Show ONLY when DaVinci Resolve is open/running (`bind_to_resolve=True`).
+      - Never minimize or hide when Resolve is minimized (process is still alive!).
+      - Automatically hide (or exit if `exit_on_resolve_close=True`) when Resolve closes.
+    """
+
+    def __init__(
+        self,
+        is_resolve_running_fn: Callable[[], bool] = is_davinci_resolve_running,
+        bind_to_resolve: bool = True,
+        exit_on_resolve_close: bool = False,
+    ) -> None:
+        self._check_running = is_resolve_running_fn
+        self.bind_to_resolve = bind_to_resolve
+        self.exit_on_resolve_close = exit_on_resolve_close
+        self.dock_visible: bool = not bind_to_resolve
+        self.seen_resolve_open: bool = False
+
+    def poll(self) -> LifecycleTickResult:
+        if not self.bind_to_resolve:
+            action = "stay_visible" if self.dock_visible else "show"
+            self.dock_visible = True
+            return LifecycleTickResult(
+                resolve_running=bool(self._check_running()),
+                dock_visible=True,
+                action=action,
+                status_text="Standalone Preview Mode • Pinned above desktop",
+            )
+
+        running = bool(self._check_running())
+        if running:
+            self.seen_resolve_open = True
+            if not self.dock_visible:
+                self.dock_visible = True
+                return LifecycleTickResult(
+                    resolve_running=True,
+                    dock_visible=True,
+                    action="show",
+                    status_text="DaVinci Resolve active • Floating Dock stays on desktop even if Resolve is minimized",
+                )
+            return LifecycleTickResult(
+                resolve_running=True,
+                dock_visible=True,
+                action="stay_visible",
+                status_text="DaVinci Resolve active • Floating Dock stays on desktop even if Resolve is minimized",
+            )
+
+        # Resolve is NOT running
+        if self.dock_visible:
+            self.dock_visible = False
+            if self.exit_on_resolve_close and self.seen_resolve_open:
+                return LifecycleTickResult(
+                    resolve_running=False,
+                    dock_visible=False,
+                    action="exit",
+                    status_text="DaVinci Resolve closed • Exiting Floating Dock",
+                )
+            return LifecycleTickResult(
+                resolve_running=False,
+                dock_visible=False,
+                action="hide",
+                status_text="DaVinci Resolve closed • Floating Dock hidden until Resolve opens again",
+            )
+
+        return LifecycleTickResult(
+            resolve_running=False,
+            dock_visible=False,
+            action="stay_hidden",
+            status_text="Waiting for DaVinci Resolve Studio 21.1 to open...",
+        )
+
+
+def run_floating_dock(
+    server_url: str = "http://127.0.0.1:8765",
+    db_path: Optional[Path] = None,
+    bind_to_resolve: bool = True,
+    exit_on_resolve_close: bool = False,
+    poll_interval_ms: int = 2000,
+) -> int:
     try:
         import tkinter as tk
         from tkinter import filedialog, messagebox
@@ -36,11 +170,18 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
         return 1
 
     lm = LinkManager(db_path=db_path)
+    controller = ResolveBoundDockController(
+        is_resolve_running_fn=is_davinci_resolve_running,
+        bind_to_resolve=bind_to_resolve,
+        exit_on_resolve_close=exit_on_resolve_close,
+    )
 
     root = tk.Tk()
-    root.title("Karya Floating Dock")
-    root.geometry("390x640+36+64")
+    root.title("Karya Floating Dock (Resolve-Bound)")
+    root.geometry("395x655+36+64")
     root.configure(bg="#111419")
+    # Independent top-level always-on-top window (NOT transient/child of Resolve)
+    # so minimizing DaVinci Resolve NEVER minimizes or hides this widget!
     root.wm_attributes("-topmost", True)
     root.resizable(True, True)
 
@@ -59,7 +200,11 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
     duration_var = tk.IntVar(value=60)
     mode_var = tk.StringVar(value="auto_discover")
     auto_launch_var = tk.BooleanVar(value=True)
-    status_var = tk.StringVar(value="Pinned above File Explorer • Zero-copy link ready")
+    status_var = tk.StringVar(
+        value="Resolve-Bound: Shows only when Resolve is open • Stays visible even when Resolve is minimized"
+        if bind_to_resolve
+        else "Standalone Mode • Pinned above File Explorer"
+    )
 
     # Header bar
     hdr = tk.Frame(root, bg="#0c0f13", pady=8, padx=10)
@@ -91,7 +236,7 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
             root.geometry("340x48")
         else:
             body.pack(fill="both", expand=True)
-            root.geometry("390x640")
+            root.geometry("395x655")
 
     tk.Checkbutton(
         hdr,
@@ -104,6 +249,19 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
         activebackground="#0c0f13",
         font=("Segoe UI", 8),
     ).pack(side="right", padx=6)
+
+    # Resolve-Bound Behavior Banner
+    tk.Label(
+        body,
+        text="Resolve-Bound Window: Opens only with DaVinci Resolve • Stays on desktop even if Resolve is minimized",
+        bg="#142230",
+        fg="#8ad0ff",
+        padx=7,
+        pady=4,
+        wraplength=360,
+        justify="left",
+        font=("Segoe UI", 8),
+    ).pack(fill="x", pady=(0, 8))
 
     # --- SECTION 1: TEMPORARY LINKS (Session) ---
     temp_box = tk.LabelFrame(body, text=" ⏱ TEMPORARY LINKS (Current Session — Cleared on Reset) ", bg=PANEL, fg=GOLD, font=("Segoe UI", 8, "bold"), padx=8, pady=6)
@@ -158,7 +316,7 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
     tk.Button(perm_btns, text="+ Music Vault", bg=CARD, fg=TEXT, relief="flat", padx=6, pady=3, font=("Segoe UI", 8), command=lambda: add_folder("permanent", "music_vault", "Select Primary Music Vault")).pack(side="left")
 
     # --- SECTION 3: AUTONOMOUS DIRECTOR & RESOLVE 21.1 HANDOFF ---
-    auto_box = tk.LabelFrame(body, text=" 🤖 AUTONOMOUS DIRECTOR (Decide & Build For Me) ", bg=PANEL, fg=ACCENT, font=("Segoe UI", 8, "bold"), padx=8, pady=8)
+    auto_box = tk.LabelFrame(body, text=" 🤖 AUTONOMOUS DIRECTOR (6-Stage Offline Pipeline) ", bg=PANEL, fg=ACCENT, font=("Segoe UI", 8, "bold"), padx=8, pady=8)
     auto_box.pack(fill="x", pady=(0, 8))
 
     dur_row = tk.Frame(auto_box, bg=PANEL)
@@ -194,7 +352,7 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
     ).pack(anchor="w", pady=(0, 6))
 
     def run_autonomous_handoff() -> None:
-        status_var.set("Scanning linked folders & planning offline cut...")
+        status_var.set("Running 6-Stage Specialized Offline Pipeline (12 GB VRAM Serialized)...")
 
         def _worker() -> None:
             res = export_autonomous_edit_for_resolve(
@@ -258,7 +416,7 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
     ).pack(fill="x")
 
     # Footer status strip
-    tk.Label(body, textvariable=status_var, bg="#0c0f13", fg=MUTED, anchor="w", padx=8, pady=6, wraplength=355, justify="left", font=("Segoe UI", 8)).pack(fill="x", side="bottom")
+    tk.Label(body, textvariable=status_var, bg="#0c0f13", fg=MUTED, anchor="w", padx=8, pady=6, wraplength=360, justify="left", font=("Segoe UI", 8)).pack(fill="x", side="bottom")
 
     def refresh_lists() -> None:
         listing = lm.list_links()
@@ -271,24 +429,64 @@ def run_floating_dock(server_url: str = "http://127.0.0.1:8765", db_path: Option
             tag = "OK" if lk["exists_on_disk"] else "DEMO/MISSING"
             perm_list.insert("end", f"[{lk['category']}] {lk['label']} ({lk['total_assets']} files • {tag})")
 
+    def sync_resolve_lifecycle() -> None:
+        tick = controller.poll()
+        if tick.action == "show":
+            root.deiconify()
+            root.wm_attributes("-topmost", bool(topmost_var.get()))
+            root.lift()
+            status_var.set(tick.status_text)
+        elif tick.action == "hide":
+            root.withdraw()
+        elif tick.action == "exit":
+            root.destroy()
+            return
+        root.after(max(500, poll_interval_ms), sync_resolve_lifecycle)
+
     refresh_lists()
+    if bind_to_resolve and not is_davinci_resolve_running():
+        # Stay silently hidden until DaVinci Resolve Studio 21.1 is actually opened!
+        root.withdraw()
+    root.after(300, sync_resolve_lifecycle)
     root.mainloop()
     return 0
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Karya Always-on-Top Desktop Floating Widget")
+    parser = argparse.ArgumentParser(description="Karya Resolve-Bound Always-on-Top Desktop Floating Widget")
     parser.add_argument("--server-url", default="http://127.0.0.1:8765", help="Companion Studio UI URL")
-    parser.add_argument("--check", action="store_true", help="Headless self-check without launching desktop window")
+    parser.add_argument(
+        "--standalone",
+        action="store_true",
+        help="Show immediately without waiting for DaVinci Resolve to open (useful for UI testing).",
+    )
+    parser.add_argument(
+        "--exit-on-resolve-close",
+        action="store_true",
+        help="Exit the dock process completely once DaVinci Resolve closes (default: hide until Resolve opens again).",
+    )
+    parser.add_argument("--poll-ms", type=int, default=2000, help="Resolve process poll interval in milliseconds.")
+    parser.add_argument("--check", action="store_true", help="Headless self-check without launching desktop window.")
     args = parser.parse_args()
 
     if args.check:
         lm = LinkManager()
         summary = lm.list_links()
-        print(f"Karya Floating Dock self-check OK (permanent={summary['permanent_count']}, temporary={summary['temporary_count']})")
+        ctrl = ResolveBoundDockController(bind_to_resolve=not args.standalone)
+        tick = ctrl.poll()
+        print(
+            f"Karya Floating Dock self-check OK (permanent={summary['permanent_count']}, "
+            f"temporary={summary['temporary_count']}, resolve_running={tick.resolve_running}, "
+            f"dock_visible={tick.dock_visible})"
+        )
         return 0
 
-    return run_floating_dock(server_url=args.server_url)
+    return run_floating_dock(
+        server_url=args.server_url,
+        bind_to_resolve=not args.standalone,
+        exit_on_resolve_close=args.exit_on_resolve_close,
+        poll_interval_ms=args.poll_ms,
+    )
 
 
 if __name__ == "__main__":

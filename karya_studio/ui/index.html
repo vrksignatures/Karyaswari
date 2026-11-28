@@ -222,11 +222,11 @@
 
   <!-- ALWAYS-ON-TOP DRAGGABLE FLOATING QUICK-LINK DOCK (File-Manager Side-by-Side Concept) -->
   <aside class="floating-dock" id="floating-dock" aria-label="Always-on-Top Floating Link Dock">
-    <div class="fd-header" id="fd-drag-handle" title="Drag anywhere on screen — mirrors Karya's native Windows Always-on-Top Floating Desktop Widget">
+    <div class="fd-header" id="fd-drag-handle" title="Drag anywhere on screen — on Windows desktop this widget appears ONLY when DaVinci Resolve is open and stays visible even if you minimize Resolve">
       <div class="fd-title">
         <span class="fd-pin">📌</span>
         <strong>FLOATING LINK DOCK</strong>
-        <span class="fd-badge">ALWAYS-ON-TOP</span>
+        <span class="fd-badge">RESOLVE-BOUND</span>
       </div>
       <div class="fd-head-btns">
         <button class="btn-xs" onclick="seedDemoLinks()" title="Load sample Permanent Vault + Temporary Raw Folder links">✨ Demo Links</button>
@@ -236,7 +236,7 @@
 
     <div class="fd-body" id="fd-body">
       <div class="fd-intake-note">
-        <strong>3 Intake Modes:</strong> Media Pool • Direct → V1 • <em>Folder Link (Zero-Copy, no manual import!)</em>
+        <strong>Resolve-Bound Desktop Rule:</strong> Appears <em>only</em> when DaVinci Resolve is open • <strong>Stays on desktop even when Resolve is minimized</strong> (for browsing File Explorer) • Auto-hides when Resolve closes.
       </div>
 
       <!-- TIER 2: TEMPORARY LINKS -->
