@@ -1,0 +1,26 @@
+# Karya Creative Suite — Isolated Core Runtime Environment (.venv_core)
+# Target: Python 3.11 (64-bit) on Windows 11
+# Policy: Installed ONLY inside an isolated virtual environment — NEVER into global Python.
+# Note: GPLv3 'pedalboard' is intentionally excluded from core (see env/requirements-audio-fx-optional.txt).
+
+fastapi>=0.115.0,<1.0.0
+uvicorn[standard]>=0.30.0,<1.0.0
+python-multipart>=0.0.9,<1.0.0
+pydantic>=2.7.0,<3.0.0
+requests>=2.32.0,<3.0.0
+pywebview>=5.1,<6.0
+
+# Timeline interchange & media / scene / visual processing
+opentimelineio>=0.17.0,<0.20.0
+scenedetect>=0.6.4,<0.7.0
+opencv-python>=4.10.0,<4.12.0
+Pillow>=10.4.0,<12.0.0
+reportlab>=4.2.0,<5.0.0
+
+# Audio analysis & float PCM I/O (pinned away from untested NumPy 2.4+ ABI shifts)
+numpy>=1.26.4,<2.3.0
+librosa>=0.10.2,<0.12.0
+soundfile>=0.12.1,<0.14.0
+
+# Testing
+pytest>=8.2.0,<9.0.0

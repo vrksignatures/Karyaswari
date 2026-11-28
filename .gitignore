@@ -1,0 +1,31 @@
+# Python / Virtual Environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.venv_*/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Karya runtime data, disposable caches, proxies, renders & exports
+workspace_data/
+gate1_output/
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.m4a
+*.flac
+*.mp3
+*.cube
+*.3dl
+
+# Downloaded scratch artifacts & OS files
+google_drive/
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

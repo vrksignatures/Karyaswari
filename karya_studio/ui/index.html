@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Karya's Studio — Visible Auto-Editor Choreography</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- TOP DAVINCI-GRADE STUDIO HEADER -->
+  <header class="studio-header">
+    <div class="brand-cluster">
+      <div class="brand-mark">K</div>
+      <div>
+        <div class="brand-title">KARYA'S STUDIO <span class="ver-pill">VISIBLE AUTO-EDITOR</span></div>
+        <div class="brand-sub">DaVinci Resolve Studio 21.1 Companion • Live On-Screen Edit Choreography</div>
+      </div>
+    </div>
+
+    <div class="status-cluster">
+      <span class="led online" id="led-companion"><i class="dot"></i>Companion UI Active</span>
+      <span class="led warn" id="led-resolve" title="Ghost Cursor & FLIP animations run in Karya Companion UI; verified XML/OTIO hands off to Resolve 21.1"><i class="dot"></i><span id="resolve-status-text">Resolve 21.1: XML/OTIO Ready</span></span>
+      <span class="led cyan"><i class="dot"></i>100% Offline Local</span>
+    </div>
+
+    <div class="action-cluster">
+      <div class="speed-group" title="Choreography playback speed">
+        <button class="spd-btn" data-speed="0.6" onclick="setChoreoSpeed(0.6)">0.6×</button>
+        <button class="spd-btn active" data-speed="1" onclick="setChoreoSpeed(1)">1×</button>
+        <button class="spd-btn" data-speed="2" onclick="setChoreoSpeed(2)">2×</button>
+        <button class="spd-btn" data-speed="0" onclick="setChoreoSpeed(0)">Instant</button>
+      </div>
+      <button class="btn-warn" id="btn-toggle-dock" onclick="toggleFloatingDock()" title="Always-on-Top Floating Folder Linker (Permanent Vault + Temporary Session Links + 30s/1m/2m Autonomous Director)">📌 Floating Link Dock</button>
+      <button class="btn-ghost" onclick="undoAction()" title="Undo (Ctrl+Z)">↶ Undo</button>
+      <button class="btn-danger" onclick="resetTimeline()" title="Cleanly reset timeline & preview">⟳ Reset</button>
+      <button class="btn-accent" onclick="exportToResolve()" title="Generate real Gate 1 FCP7 XML + OTIO for DaVinci Resolve 21.1">⬇ Export Resolve XML/OTIO</button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="workspace-shell">
+    <div class="upper-deck">
+      <!-- LEFT PANEL: MEDIA POOL & DIRECTOR MODE -->
+      <aside class="panel left-panel">
+        <div class="panel-header">
+          <span>MEDIA POOL <small id="pool-count">(5 sample clips)</small></span>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <button class="btn-xs" onclick="dropAllDirectToTimeline()" title="Intake Option 2: Drop footage straight onto V1 timeline without staging in Media Pool">⚡ Direct → V1</button>
+            <span class="tag-cyan">ZERO-COPY</span>
+          </div>
+        </div>
+
+        <div class="pool-list" id="media-pool-list"></div>
+
+        <div class="panel-header" style="margin-top:8px;">
+          <span>AUTO-EDITOR CHOREOGRAPHY</span>
+          <span class="tag-amber">LIVE ON-SCREEN</span>
+        </div>
+
+        <div class="choreo-controls">
+          <label class="field-lbl">Editing Strategy</label>
+          <select id="choreo-mode">
+            <option value="suspense_twist">1. Suspense &amp; Twist (Last Clip → Opening Hook, First → Finale)</option>
+            <option value="glorification_aura">2. Character Glorification / Aura (Zoom + Slow-Mo + J-Cut)</option>
+            <option value="exact_obey">3. Exact Instruction Mode (Strict 1→5 Order, Zero Override)</option>
+          </select>
+
+          <label class="field-lbl">Story / Direction Note (Hindi / Hinglish / English — Optional)</label>
+          <textarea id="story-prompt" rows="2" placeholder="e.g. Last ka twist pehle dikhao, chai cup par tension build karo, aur confrontation par zoom punch-in..."></textarea>
+
+          <div class="btn-row">
+            <button class="btn-primary flex-1" id="btn-run-choreo" onclick="startVisibleChoreography()">▶ Watch Auto-Edit Live</button>
+            <button class="btn-warn" id="btn-pause-choreo" onclick="togglePauseChoreography()" disabled>⏸ Pause</button>
+            <button class="btn-ghost" id="btn-step-choreo" onclick="stepSingleAction()" title="Execute 1 editorial action at a time">⏭ Step</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- CENTER PANEL: LIVE PROGRAM MONITOR -->
+      <section class="panel center-panel">
+        <div class="panel-header">
+          <span>PROGRAM MONITOR <span class="preview-pill">SAMPLE CHOREOGRAPHY PREVIEW</span></span>
+          <div class="monitor-meta">
+            <span class="timecode" id="monitor-tc">01:00:00:00</span>
+            <span class="active-clip-pill" id="monitor-active-clip">Idle — Click "Watch Auto-Edit Live"</span>
+          </div>
+        </div>
+
+        <div class="monitor-stage" id="monitor-stage">
+          <canvas id="program-canvas" width="960" height="540"></canvas>
+          <div class="monitor-hud-top" id="monitor-hud-top"></div>
+          <div class="monitor-title-overlay hidden" id="monitor-title-overlay"></div>
+          <div class="monitor-subtitle" id="monitor-subtitle"></div>
+          <div class="audio-meters" title="Live Track Levels (A1 Dialogue / A2 J-Cut Lead)">
+            <div class="meter-col"><span>A1</span><div class="meter-bar"><div class="meter-fill" id="meter-a1"></div></div></div>
+            <div class="meter-col"><span>A2</span><div class="meter-bar"><div class="meter-fill cyan" id="meter-a2"></div></div></div>
+          </div>
+        </div>
+
+        <div class="transport-bar">
+          <button class="btn-xs" onclick="nudgePlayhead(-1)">⏪ -1s (J)</button>
+          <button class="btn-accent" id="btn-play-monitor" onclick="toggleMonitorPlayback()">▶ Play / Pause (Space)</button>
+          <button class="btn-xs" onclick="nudgePlayhead(1)">+1s (L) ⏩</button>
+          <span class="spacer"></span>
+          <span class="boundary-note" title="DaVinci Resolve's scripting API does not support drawing virtual cursors inside Resolve itself; Karya performs live visual choreography here and exports frame-accurate XML/OTIO to Resolve 21.1.">
+            Live choreography runs here → frame-accurate XML/OTIO hands off to Resolve 21.1
+          </span>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: LIVE INSPECTOR & ACTION LOG -->
+      <aside class="panel right-panel">
+        <div class="panel-header">
+          <span>CLIP INSPECTOR</span>
+          <span class="tag-amber" id="inspector-target-tag">No Clip Selected</span>
+        </div>
+
+        <div class="inspector-sliders" id="inspector-sliders">
+          <div class="slider-row" id="row-zoom">
+            <div class="sl-head"><span>Zoom Punch-In</span><strong id="val-zoom">1.00×</strong></div>
+            <input type="range" id="sl-zoom" min="1.00" max="1.45" step="0.01" value="1.00" oninput="onManualSlider('zoom', this.value)" />
+          </div>
+          <div class="slider-row" id="row-speed">
+            <div class="sl-head"><span>Speed Ramp</span><strong id="val-speed">1.00×</strong></div>
+            <input type="range" id="sl-speed" min="0.40" max="1.50" step="0.05" value="1.00" oninput="onManualSlider('speed', this.value)" />
+          </div>
+          <div class="slider-row" id="row-jcut">
+            <div class="sl-head"><span>J-Cut Audio Lead (A2)</span><strong id="val-jcut">0.00s</strong></div>
+            <input type="range" id="sl-jcut" min="0.00" max="1.00" step="0.05" value="0.00" oninput="onManualSlider('audio_lead_sec', this.value)" />
+          </div>
+          <div class="slider-row" id="row-exposure">
+            <div class="sl-head"><span>Exposure (EV)</span><strong id="val-exposure">+0.00</strong></div>
+            <input type="range" id="sl-exposure" min="-0.25" max="0.25" step="0.01" value="0.00" oninput="onManualSlider('exposure', this.value)" />
+          </div>
+          <div class="slider-row" id="row-contrast">
+            <div class="sl-head"><span>Contrast</span><strong id="val-contrast">1.00</strong></div>
+            <input type="range" id="sl-contrast" min="0.80" max="1.35" step="0.01" value="1.00" oninput="onManualSlider('contrast', this.value)" />
+          </div>
+          <div class="slider-row" id="row-temperature">
+            <div class="sl-head"><span>Warmth / Tint</span><strong id="val-temperature">+0.00</strong></div>
+            <input type="range" id="sl-temperature" min="-0.20" max="0.20" step="0.01" value="0.00" oninput="onManualSlider('temperature', this.value)" />
+          </div>
+          <div class="slider-row" id="row-halation">
+            <div class="sl-head"><span>Film Halation Glow</span><strong id="val-halation">0.00</strong></div>
+            <input type="range" id="sl-halation" min="0.00" max="0.30" step="0.01" value="0.00" oninput="onManualSlider('halation', this.value)" />
+          </div>
+          <div class="btn-row" style="margin-top:6px;">
+            <button class="btn-xs flex-1" onclick="manualMoveSelected(-1)">◀ Slide Left</button>
+            <button class="btn-xs flex-1" onclick="manualMoveSelected(1)">Slide Right ▶</button>
+          </div>
+        </div>
+
+        <div class="panel-header" style="margin-top:10px;">
+          <span>LIVE EDITOR RATIONALE LOG</span>
+          <small id="step-counter">0 / 0</small>
+        </div>
+        <div class="activity-log" id="activity-log">
+          <div class="empty-hint">Click <strong>▶ Watch Auto-Edit Live</strong> to watch Karya's Ghost Cursor import clips, glide reorders smoothly, and move sliders in real time.</div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- BOTTOM DECK: ANIMATED MULTI-TRACK TIMELINE WITH FLOATING MICRO-LABELS & PLAYHEAD -->
+    <section class="timeline-dock" id="timeline-dock">
+      <div class="timeline-toolbar">
+        <div class="tl-left">
+          <span class="tl-title">ANIMATED TIMELINE <small id="tl-total-dur">0.0s • 24 fps</small></span>
+          <div class="floating-micro-label hidden" id="tl-micro-label">
+            <span class="pulse-dot"></span>
+            <span id="tl-micro-text">Ready</span>
+          </div>
+        </div>
+        <div class="tl-legend">
+          <span class="leg v3">V3 TITLES</span>
+          <span class="leg v1">V1 VIDEO (FLIP ANIMATED)</span>
+          <span class="leg a1">A1 AUDIO</span>
+          <span class="leg a2">A2 J-CUT OVERLAP</span>
+          <span class="leg mk">◆ MARKERS</span>
+        </div>
+      </div>
+
+      <div class="timeline-scroll" id="timeline-scroll">
+        <div class="timeline-canvas" id="timeline-canvas">
+          <!-- Time Ruler -->
+          <div class="ruler-row">
+            <div class="track-label ruler-lbl">TIME</div>
+            <div class="ruler-track" id="ruler-track"></div>
+          </div>
+
+          <!-- Track Rows -->
+          <div class="track-row"><div class="track-label">V3 TITLES</div><div class="track-lane" id="lane-v3"></div></div>
+          <div class="track-row tall"><div class="track-label">V1 VIDEO</div><div class="track-lane" id="lane-v1"></div></div>
+          <div class="track-row"><div class="track-label">A1 AUDIO</div><div class="track-lane" id="lane-a1"></div></div>
+          <div class="track-row"><div class="track-label">A2 J-CUT</div><div class="track-lane" id="lane-a2"></div></div>
+          <div class="track-row compact"><div class="track-label">MARKERS</div><div class="track-lane" id="lane-mk"></div></div>
+
+          <!-- Live Playhead spanning all tracks -->
+          <div class="playhead" id="timeline-playhead" style="left: 108px;">
+            <div class="playhead-head"></div>
+            <div class="playhead-line"></div>
+          </div>
+
+          <!-- Floating Contextual Badge anchored above active playhead / clip -->
+          <div class="playhead-badge hidden" id="playhead-badge">Adjusting pacing...</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- VIRTUAL GHOST CURSOR / AUTO-POINTER OVERLAY -->
+  <div class="ghost-cursor hidden" id="ghost-cursor" aria-hidden="true">
+    <div class="cursor-aura"></div>
+    <div class="cursor-ripple" id="cursor-ripple"></div>
+    <svg class="cursor-svg" width="26" height="26" viewBox="0 0 28 28" fill="none">
+      <path d="M5 3L23 13.5L14.8 15.8L11.2 24L5 3Z" fill="#f5a623" stroke="#0d0f14" stroke-width="2" stroke-linejoin="round"/>
+    </svg>
+    <div class="cursor-tag" id="cursor-tag">Karya Auto-Editor</div>
+    <div class="cursor-drag-ghost hidden" id="cursor-drag-ghost">
+      <span id="cursor-drag-name">Shot_05.mov</span>
+    </div>
+  </div>
+
+  <!-- ALWAYS-ON-TOP DRAGGABLE FLOATING QUICK-LINK DOCK (File-Manager Side-by-Side Concept) -->
+  <aside class="floating-dock" id="floating-dock" aria-label="Always-on-Top Floating Link Dock">
+    <div class="fd-header" id="fd-drag-handle" title="Drag anywhere on screen — on Windows desktop this widget appears ONLY when DaVinci Resolve is open and stays visible even if you minimize Resolve">
+      <div class="fd-title">
+        <span class="fd-pin">📌</span>
+        <strong>FLOATING LINK DOCK</strong>
+        <span class="fd-badge">RESOLVE-BOUND</span>
+      </div>
+      <div class="fd-head-btns">
+        <button class="btn-xs" onclick="seedDemoLinks()" title="Load sample Permanent Vault + Temporary Raw Folder links">✨ Demo Links</button>
+        <button class="btn-xs" id="fd-collapse-btn" onclick="toggleDockCollapse()">—</button>
+      </div>
+    </div>
+
+    <div class="fd-body" id="fd-body">
+      <div class="fd-intake-note">
+        <strong>Resolve-Bound Desktop Rule:</strong> Appears <em>only</em> when DaVinci Resolve is open • <strong>Stays on desktop even when Resolve is minimized</strong> (for browsing File Explorer) • Auto-hides when Resolve closes.
+      </div>
+
+      <!-- TIER 2: TEMPORARY LINKS -->
+      <div class="fd-section temp">
+        <div class="fd-sec-head">
+          <span>⏱ TEMPORARY LINKS <small>(Current Edit — Cleared on Reset)</small></span>
+          <button class="btn-xs fd-reset-btn" onclick="resetTemporaryLinks()" title="Safely removes ONLY temporary links; keeps Permanent Vault & disk files untouched">↺ Safe Reset</button>
+        </div>
+        <div class="fd-add-row">
+          <select id="fd-temp-cat">
+            <option value="raw_footage">Raw Footage Folder</option>
+            <option value="film_pool">Film / Long-Clip Folder</option>
+            <option value="session_audio">Session Audio / Music</option>
+            <option value="reference_media">Extra Resource</option>
+          </select>
+          <input type="text" id="fd-temp-path" placeholder="Paste folder or audio path (e.g. G:\Shoot\Raw)" />
+          <button class="btn-xs btn-warn" onclick="addTierLink('temporary')">+ Link</button>
+        </div>
+        <div class="fd-list" id="fd-temp-list"></div>
+      </div>
+
+      <!-- TIER 1: PERMANENT LINKS -->
+      <div class="fd-section perm">
+        <div class="fd-sec-head">
+          <span>🔒 PERMANENT LINKS <small>(Primary Vault — Always Saved)</small></span>
+          <span class="fd-count-pill" id="fd-perm-count">0 saved</span>
+        </div>
+        <div class="fd-add-row">
+          <select id="fd-perm-cat">
+            <option value="luts">LUTs Folder</option>
+            <option value="transitions">Transitions / Macros</option>
+            <option value="sfx">SFX &amp; Foley Vault</option>
+            <option value="music_vault">Primary Music Vault</option>
+            <option value="titles_fonts">Titles / Fonts</option>
+          </select>
+          <input type="text" id="fd-perm-path" placeholder="Permanent vault path (e.g. D:\Vault\LUTs)" />
+          <button class="btn-xs btn-accent" onclick="addTierLink('permanent')">+ Save</button>
+        </div>
+        <div class="fd-list" id="fd-perm-list"></div>
+      </div>
+
+      <!-- AUTONOMOUS DIRECTOR ("I DON'T KNOW WHAT TO CUT — YOU DECIDE") -->
+      <div class="fd-section auto">
+        <div class="fd-sec-head">
+          <span>🤖 AUTONOMOUS AI DIRECTOR <small>(100% Offline)</small></span>
+        </div>
+        <div class="fd-dur-row">
+          <span class="fd-lbl">Target Time:</span>
+          <button class="dur-btn" data-dur="30" onclick="selectAutoDuration(30)">30 sec</button>
+          <button class="dur-btn active" data-dur="60" onclick="selectAutoDuration(60)">1 min</button>
+          <button class="dur-btn" data-dur="120" onclick="selectAutoDuration(120)">2 min</button>
+          <select id="fd-auto-mode" class="fd-mode-sel">
+            <option value="auto_discover">Auto-Discover</option>
+            <option value="suspense_twist">Suspense Twist</option>
+            <option value="glorification_aura">Aura / Hero</option>
+            <option value="exact_obey">Exact Obey</option>
+          </select>
+        </div>
+        <div class="btn-row" style="margin-top:6px;">
+          <button class="btn-primary flex-1" onclick="runAutonomousDiscoveryLive()">🤖 Auto-Decide &amp; Watch Live</button>
+          <button class="btn-accent" onclick="handoffToResolve21()" title="Export XML/OTIO & launch/connect DaVinci Resolve Studio 21.1">🚀 Open Resolve 21.1</button>
+        </div>
+        <div class="fd-blueprint hidden" id="fd-blueprint"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- RESOLVE EXPORT MODAL -->
+  <div class="modal hidden" id="export-modal">
+    <div class="modal-card">
+      <div class="panel-header">
+        <span>DAVINCI RESOLVE STUDIO 21.1 — EXPORTED TIMELINE (GATE 1 INTERCHANGE)</span>
+        <button class="btn-xs" onclick="closeExportModal()">✕ Close</button>
+      </div>
+      <div class="export-meta" id="export-meta"></div>
+      <pre class="xml-preview" id="export-xml-code"></pre>
+      <div class="btn-row" style="margin-top:10px;">
+        <button class="btn-primary" onclick="downloadExportXml()">⬇ Download .xml File</button>
+        <button class="btn-ghost" onclick="copyExportXml()">📋 Copy FCP7 XML</button>
+        <span class="spacer"></span>
+        <button class="btn-xs" onclick="closeExportModal()">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

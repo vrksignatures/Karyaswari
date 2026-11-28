@@ -1,0 +1,7 @@
+# OPTIONAL / QUARANTINED — NOT INSTALLED BY DEFAULT
+# WARNING (Section 9 Licensing): 'pedalboard' is licensed under GPLv3.
+# Do NOT import into a proprietary release or bundle in a commercial installer
+# without formal legal review or a commercially permissible replacement.
+
+pedalboard>=0.9.10,<1.0.0
+soundfile>=0.12.1,<0.14.0
