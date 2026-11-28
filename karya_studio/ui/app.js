@@ -1171,6 +1171,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch (e) {}
 
   await refreshFloatingLinks();
+  await refreshVaultBadge();
   renderTimelineDOM();
   setPlayheadSec(0, true);
 });
@@ -1511,5 +1512,214 @@ async function handoffToResolve21() {
   `;
   document.getElementById("export-xml-code").textContent = LAST_EXPORT_XML;
   document.getElementById("export-modal").classList.remove("hidden");
+}
+
+// ─── EDITABLE CREATIVE BRIEF & LEARNING VAULT (Sections 4, 5, 6, 7) ─────────
+let ACTIVE_VAULT_BUCKET = "general_principles";
+let LAST_BRIEF_DATA = null;
+
+async function refreshVaultBadge() {
+  try {
+    const res = await fetch("/api/vault");
+    const data = await res.json();
+    const badge = document.getElementById("vault-count-badge");
+    if (badge && data.ok) badge.textContent = `(${data.total_entries})`;
+  } catch (e) {}
+}
+
+async function openCreativeBriefModal() {
+  const mode = document.getElementById("brief-mode")?.value || "story_suspense";
+  const behavior = document.getElementById("behavior-control")?.value || "suggest_improvements";
+  const prompt = document.getElementById("story-prompt")?.value || "";
+
+  const res = await fetch("/api/brief/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode, behavior, prompt, clips: MEDIA_POOL }),
+  });
+  const data = await res.json();
+  if (!data.ok) {
+    alert(data.error || "Could not generate brief.");
+    return;
+  }
+  const bf = data.editable_brief;
+  LAST_BRIEF_DATA = bf;
+
+  document.getElementById("bf-format").value = bf.inferred_format || "";
+  document.getElementById("bf-platform").value = bf.intended_platform || "";
+  document.getElementById("bf-subject").value = bf.main_subject || "";
+  document.getElementById("bf-duration").value = bf.proposed_duration_sec || 60;
+  document.getElementById("bf-emotion").value = bf.emotional_direction || "";
+  document.getElementById("bf-pacing").value = bf.pacing || "";
+
+  const clarifyEl = document.getElementById("brief-clarify-box");
+  if (bf.clarifying_question) {
+    const pills = (bf.clarifying_question.choices || [])
+      .map((ch) => `<button class="btn-xs" onclick="pickBriefDirection('${esc(ch).replace(/'/g, "\\'")}')">${esc(ch)}</button>`)
+      .join("");
+    clarifyEl.innerHTML = `<strong>Focused Question:</strong> ${esc(bf.clarifying_question.question)}<div class="brief-choice-row">${pills}</div>`;
+  } else {
+    clarifyEl.innerHTML = `<strong>${esc(bf.mode_label)}</strong> • Behavior: <strong>${esc(bf.behavior_label)}</strong> — Edit any field below before running the pipeline.`;
+  }
+
+  const citEl = document.getElementById("bf-vault-citations");
+  const hits = bf.influenced_by_vault_entries || [];
+  if (hits.length) {
+    citEl.innerHTML = `<strong>Influenced by Learning Vault (${hits.length}):</strong><br/>` + hits
+      .map((h) => `• <em>[${esc(h.bucket.replace(/_/g, " "))}]</em> <strong>${esc(h.title)}</strong> — <small>${esc(h.citation)}</small>`)
+      .join("<br/>");
+  } else {
+    citEl.innerHTML = `<strong>Learning Vault Citations:</strong> No entries added yet — click <em>📚 Learning Vault</em> to seed or add editing principles &amp; reference styles.`;
+  }
+
+  const uncEl = document.getElementById("bf-uncertainties");
+  const uncs = bf.uncertainties || [];
+  uncEl.innerHTML = uncs.length
+    ? `<strong>Uncertainties &amp; Coverage Notes:</strong><br/>` + uncs.map((u) => `• ${esc(u)}`).join("<br/>")
+    : `<strong>Uncertainties:</strong> None flagged — ready to run.`;
+
+  document.getElementById("brief-modal").classList.remove("hidden");
+}
+
+function pickBriefDirection(choiceText) {
+  const el = document.getElementById("bf-pacing");
+  if (el) el.value = choiceText;
+}
+
+function closeBriefModal() {
+  document.getElementById("brief-modal").classList.add("hidden");
+}
+
+async function approveBriefAndRun() {
+  const dur = Number(document.getElementById("bf-duration")?.value || 60);
+  selectAutoDuration(dur);
+  if (LAST_BRIEF_DATA?.mapped_pipeline_mode) {
+    const autoSel = document.getElementById("fd-auto-mode");
+    if (autoSel) autoSel.value = LAST_BRIEF_DATA.mapped_pipeline_mode;
+  }
+  closeBriefModal();
+  await runAutonomousDiscoveryLive();
+}
+
+async function openLearningVaultModal() {
+  document.getElementById("vault-modal").classList.remove("hidden");
+  await renderLearningVaultBucket();
+}
+
+function closeLearningVaultModal() {
+  document.getElementById("vault-modal").classList.add("hidden");
+}
+
+async function selectVaultBucket(bucket) {
+  ACTIVE_VAULT_BUCKET = bucket;
+  document.querySelectorAll(".vtab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.bucket === bucket);
+  });
+  document.getElementById("vault-blend-bar")?.classList.toggle("hidden", bucket !== "editor_style_patterns");
+  document.getElementById("vault-blend-result")?.classList.add("hidden");
+  await renderLearningVaultBucket();
+}
+
+async function renderLearningVaultBucket() {
+  const res = await fetch(`/api/vault?bucket=${encodeURIComponent(ACTIVE_VAULT_BUCKET)}`);
+  const data = await res.json();
+  await refreshVaultBadge();
+  const list = document.getElementById("vault-entries-list");
+  if (!list) return;
+  const entries = data.entries || [];
+  if (!entries.length) {
+    list.innerHTML = `<div class="empty-hint">No entries in this bucket yet. Add one above or click <strong>✨ Starter Examples</strong>.</div>`;
+    return;
+  }
+  const isStyle = ACTIVE_VAULT_BUCKET === "editor_style_patterns";
+  list.innerHTML = entries.map((e) => `
+    <div class="vault-card">
+      <div style="display:flex;gap:8px;align-items:flex-start;flex:1;">
+        ${isStyle ? `<input type="checkbox" class="blend-chk" value="${Number(e.id)}" style="margin-top:3px;" />` : ""}
+        <div style="flex:1;">
+          <div class="vault-card-title">${esc(e.title)}</div>
+          <div class="vault-card-body">${esc(e.principle_text)}</div>
+          <div class="vault-card-meta">Source: ${esc(e.source_label || e.source_type)} ${e.source_locator ? `• ${esc(e.source_locator)}` : ""} ${e.editor_name ? `• Editor: ${esc(e.editor_name)}` : ""}</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:4px;">
+        ${e.bucket === "project_context" ? `<button class="btn-xs" onclick="promoteVaultEntry(${Number(e.id)})" title="Promote reusable rule into General Principles">⬆ Promote</button>` : ""}
+        <button class="btn-xs" onclick="removeVaultEntry(${Number(e.id)})" title="Remove entry">✕</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function addVaultEntry() {
+  const title = (document.getElementById("vault-new-title")?.value || "").trim();
+  const source = (document.getElementById("vault-new-source")?.value || "").trim();
+  const text = (document.getElementById("vault-new-text")?.value || "").trim();
+  if (!title || !text) {
+    alert("Enter both a title and a principle / observation.");
+    return;
+  }
+  const res = await fetch("/api/vault/entry", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      bucket: ACTIVE_VAULT_BUCKET,
+      title,
+      principle_text: text,
+      source_label: source || "User Entry",
+      editor_name: ACTIVE_VAULT_BUCKET === "editor_style_patterns" ? (source || title) : "",
+    }),
+  });
+  const data = await res.json();
+  if (!data.ok) {
+    alert(data.error || "Could not add entry.");
+    return;
+  }
+  document.getElementById("vault-new-title").value = "";
+  document.getElementById("vault-new-source").value = "";
+  document.getElementById("vault-new-text").value = "";
+  await renderLearningVaultBucket();
+}
+
+async function promoteVaultEntry(id) {
+  await fetch("/api/vault/update", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, bucket: "general_principles" }),
+  });
+  await renderLearningVaultBucket();
+}
+
+async function removeVaultEntry(id) {
+  await fetch("/api/vault/remove", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id }),
+  });
+  await renderLearningVaultBucket();
+}
+
+async function seedVaultStarterExamples() {
+  await fetch("/api/vault/seed-examples", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  await renderLearningVaultBucket();
+}
+
+async function blendSelectedEditorStyles() {
+  const ids = Array.from(document.querySelectorAll(".blend-chk:checked")).map((c) => Number(c.value));
+  if (!ids.length) {
+    alert("Check 2 or more reference editor style cards first.");
+    return;
+  }
+  const res = await fetch("/api/vault/blend-styles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ entry_ids: ids }),
+  });
+  const data = await res.json();
+  const box = document.getElementById("vault-blend-result");
+  if (!box) return;
+  box.classList.remove("hidden");
+  box.innerHTML = data.ok
+    ? `<strong>Blended Style Preview:</strong> ${esc(data.preview_summary)}<br/><small>${esc(data.epistemic_note)}</small>`
+    : `<strong>Error:</strong> ${esc(data.error || "Blend failed.")}`;
 }
 

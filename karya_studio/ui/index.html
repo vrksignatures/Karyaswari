@@ -30,6 +30,7 @@
         <button class="spd-btn" data-speed="2" onclick="setChoreoSpeed(2)">2×</button>
         <button class="spd-btn" data-speed="0" onclick="setChoreoSpeed(0)">Instant</button>
       </div>
+      <button class="btn-accent" onclick="openLearningVaultModal()" title="Persistent Local Learning Vault & Multi-Editor Style Library (4 strictly separated buckets)">📚 Learning Vault <small id="vault-count-badge"></small></button>
       <button class="btn-warn" id="btn-toggle-dock" onclick="toggleFloatingDock()" title="Always-on-Top Floating Folder Linker (Permanent Vault + Temporary Session Links + 30s/1m/2m Autonomous Director)">📌 Floating Link Dock</button>
       <button class="btn-ghost" onclick="undoAction()" title="Undo (Ctrl+Z)">↶ Undo</button>
       <button class="btn-danger" onclick="resetTimeline()" title="Cleanly reset timeline & preview">⟳ Reset</button>
@@ -58,17 +59,31 @@
         </div>
 
         <div class="choreo-controls">
-          <label class="field-lbl">Editing Strategy</label>
+          <label class="field-lbl">Creative Mode &amp; Behavior Control</label>
           <select id="choreo-mode">
-            <option value="suspense_twist">1. Suspense &amp; Twist (Last Clip → Opening Hook, First → Finale)</option>
-            <option value="glorification_aura">2. Character Glorification / Aura (Zoom + Slow-Mo + J-Cut)</option>
-            <option value="exact_obey">3. Exact Instruction Mode (Strict 1→5 Order, Zero Override)</option>
+            <option value="suspense_twist">Mode 3: Story, Suspense &amp; Twist (Last → Opening Hook, First → Finale)</option>
+            <option value="glorification_aura">Mode 2: Intent, Character or Content Glorification (Zoom + Slow-Mo + J-Cut)</option>
+            <option value="exact_obey">Mode 4 / Follow Strict Order (Zero Creative Override)</option>
           </select>
+          <div class="btn-row" style="margin-top:4px;">
+            <select id="brief-mode" style="flex:1;font-size:10.5px;">
+              <option value="discover_raw">Brief: Mode 1 — Discover Raw</option>
+              <option value="intent_glorification">Brief: Mode 2 — Glorification</option>
+              <option value="story_suspense" selected>Brief: Mode 3 — Story / Suspense</option>
+              <option value="prompt_reference">Brief: Mode 4 — Prompt &amp; Ref</option>
+            </select>
+            <select id="behavior-control" style="flex:1;font-size:10.5px;" title="Project-wide behavior control">
+              <option value="follow_instructions">Follow instructions</option>
+              <option value="suggest_improvements" selected>Suggest improvements</option>
+              <option value="improvise_creatively">Improvise creatively</option>
+            </select>
+          </div>
 
-          <label class="field-lbl">Story / Direction Note (Hindi / Hinglish / English — Optional)</label>
-          <textarea id="story-prompt" rows="2" placeholder="e.g. Last ka twist pehle dikhao, chai cup par tension build karo, aur confrontation par zoom punch-in..."></textarea>
+          <label class="field-lbl">Natural-Language Prompt / Story Note (English / Hinglish / Hindi — Optional)</label>
+          <textarea id="story-prompt" rows="2" placeholder="e.g. I filmed a man speaking to camera. I want a powerful 45-second reel, not sure what edit suits it..."></textarea>
 
           <div class="btn-row">
+            <button class="btn-accent" onclick="openCreativeBriefModal()" title="Infer format, subject, duration & Learning Vault principles into an editable brief before cutting">📋 Editable Brief</button>
             <button class="btn-primary flex-1" id="btn-run-choreo" onclick="startVisibleChoreography()">▶ Watch Auto-Edit Live</button>
             <button class="btn-warn" id="btn-pause-choreo" onclick="togglePauseChoreography()" disabled>⏸ Pause</button>
             <button class="btn-ghost" id="btn-step-choreo" onclick="stepSingleAction()" title="Execute 1 editorial action at a time">⏭ Step</button>
@@ -303,6 +318,83 @@
       </div>
     </div>
   </aside>
+
+  <!-- EDITABLE CREATIVE BRIEF MODAL (Sections 4 & 5) -->
+  <div class="modal hidden" id="brief-modal">
+    <div class="modal-card" style="max-width:780px;">
+      <div class="panel-header">
+        <span>📋 EDITABLE CREATIVE BRIEF — REVIEW &amp; CORRECT BEFORE CUTTING</span>
+        <button class="btn-xs" onclick="closeBriefModal()">✕ Close</button>
+      </div>
+      <div class="vault-notice" id="brief-clarify-box"></div>
+      <div class="brief-grid">
+        <div>
+          <label class="field-lbl">Inferred Format</label>
+          <input type="text" id="bf-format" class="brief-input" />
+        </div>
+        <div>
+          <label class="field-lbl">Intended Platform</label>
+          <input type="text" id="bf-platform" class="brief-input" />
+        </div>
+        <div>
+          <label class="field-lbl">Main Subject / Purpose</label>
+          <input type="text" id="bf-subject" class="brief-input" />
+        </div>
+        <div>
+          <label class="field-lbl">Target Duration (sec)</label>
+          <input type="number" id="bf-duration" class="brief-input" min="10" max="600" />
+        </div>
+        <div>
+          <label class="field-lbl">Emotional Direction</label>
+          <input type="text" id="bf-emotion" class="brief-input" />
+        </div>
+        <div>
+          <label class="field-lbl">Pacing Strategy</label>
+          <input type="text" id="bf-pacing" class="brief-input" />
+        </div>
+      </div>
+      <div class="brief-subbox" id="bf-vault-citations"></div>
+      <div class="brief-subbox" id="bf-uncertainties"></div>
+      <div class="btn-row" style="margin-top:10px;">
+        <button class="btn-primary" onclick="approveBriefAndRun()">▶ Approve Brief &amp; Run 6-Stage Pipeline Live</button>
+        <button class="btn-ghost" onclick="closeBriefModal()">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PERSISTENT LOCAL LEARNING VAULT & MULTI-EDITOR STYLE LIBRARY MODAL (Sections 6 & 7) -->
+  <div class="modal hidden" id="vault-modal">
+    <div class="modal-card" style="max-width:940px;">
+      <div class="panel-header">
+        <span>📚 PERSISTENT LEARNING VAULT &amp; MULTI-EDITOR STYLE LIBRARY (LOCAL SQLITE INDEX)</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn-xs" onclick="seedVaultStarterExamples()">✨ Starter Examples</button>
+          <button class="btn-xs" onclick="closeLearningVaultModal()">✕ Close</button>
+        </div>
+      </div>
+      <div class="vault-notice">
+        <strong>Honest Scope:</strong> Local searchable SQLite knowledge index traceable to source notes, PDFs, or XML/OTIO/EDL timelines (not neural weight fine-tuning). Project plot is strictly isolated in Bucket 3 and never leaks into global editing rules.
+      </div>
+      <div class="vault-tabs" id="vault-tabs">
+        <button class="vtab active" data-bucket="general_principles" onclick="selectVaultBucket('general_principles')">1. General Principles</button>
+        <button class="vtab" data-bucket="editor_style_patterns" onclick="selectVaultBucket('editor_style_patterns')">2. Multi-Editor Styles</button>
+        <button class="vtab" data-bucket="project_context" onclick="selectVaultBucket('project_context')">3. Project Story Context</button>
+        <button class="vtab" data-bucket="user_preferences" onclick="selectVaultBucket('user_preferences')">4. User Preferences</button>
+      </div>
+      <div class="vault-add-bar">
+        <input type="text" id="vault-new-title" placeholder="Principle / Style title..." />
+        <input type="text" id="vault-new-source" placeholder="Source citation (e.g. Book p.42, Editor B)" />
+        <input type="text" id="vault-new-text" placeholder="Reusable rule, observable tendency, or correction..." style="flex:2;" />
+        <button class="btn-primary" onclick="addVaultEntry()">+ Add to Bucket</button>
+      </div>
+      <div class="vault-blend-bar hidden" id="vault-blend-bar">
+        <span style="font-size:11px;color:var(--text-1);">Select 2+ reference editors below to preview a blended multi-editor tendency:</span>
+        <button class="btn-accent" onclick="blendSelectedEditorStyles()">🎛 Preview Blended Multi-Editor Style</button>
+      </div>
+      <div class="brief-subbox hidden" id="vault-blend-result"></div>
+      <div class="vault-entries" id="vault-entries-list"></div>
+    </div>
+  </div>
 
   <!-- RESOLVE EXPORT MODAL -->
   <div class="modal hidden" id="export-modal">

@@ -1,7 +1,7 @@
 """
 Karya's Studio Companion UI Server.
 
-Security-by-default (Section 5.7):
+Security-by-default (Section 13):
   - Binds to 127.0.0.1 by default on local workstations so LAN devices cannot access it without opt-in.
   - Accepts --host 0.0.0.0 explicitly when launched in a proxied preview environment or opt-in LAN session.
   - Zero external runtime dependencies required to boot (uses stdlib ThreadingHTTPServer + sqlite3).
@@ -15,7 +15,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from gate1_resolve_proof.resolve_bridge import (
     discover_resolve_installation,
@@ -27,6 +27,9 @@ from karya_studio.choreography import (
     generate_choreography_plan,
     get_sample_clips,
 )
+from karya_studio.clip_cache import ClipAnalysisCache
+from karya_studio.creative_brief import generate_creative_brief
+from karya_studio.learning_vault import LearningVault
 from karya_studio.link_manager import LinkManager
 from karya_studio.pipeline.gpu_scheduler import get_global_gpu_scheduler
 
@@ -41,14 +44,18 @@ class KaryaStudioServer(ThreadingHTTPServer):
         handler_cls: type[BaseHTTPRequestHandler],
         link_manager: Optional[LinkManager] = None,
         exports_dir: Optional[Path] = None,
+        learning_vault: Optional[LearningVault] = None,
+        clip_cache: Optional[ClipAnalysisCache] = None,
     ) -> None:
         self.link_manager = link_manager or LinkManager()
         self.exports_dir = exports_dir or EXPORTS_DIR
+        self.learning_vault = learning_vault or LearningVault()
+        self.clip_cache = clip_cache or ClipAnalysisCache()
         super().__init__(server_address, handler_cls)
 
 
 class KaryaRequestHandler(BaseHTTPRequestHandler):
-    server_version = "KaryaStudio/0.2"
+    server_version = "KaryaStudio/0.3"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
@@ -56,6 +63,14 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
     @property
     def _lm(self) -> LinkManager:
         return getattr(self.server, "link_manager")
+
+    @property
+    def _vault(self) -> LearningVault:
+        return getattr(self.server, "learning_vault")
+
+    @property
+    def _cache(self) -> ClipAnalysisCache:
+        return getattr(self.server, "clip_cache")
 
     @property
     def _exports_dir(self) -> Path:
@@ -98,6 +113,7 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         route = parsed.path
+        qs = parse_qs(parsed.query)
 
         if route in ("/", "/index.html"):
             self._send_file(UI_DIR / "index.html")
@@ -113,12 +129,18 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
         if route == "/api/health":
             disc = discover_resolve_installation()
             links_info = self._lm.list_links()
+            vault_info = self._vault.list_entries()
             self._send_json({
                 "ok": True,
                 "app": "Karya's Studio Companion UI",
-                "version": "0.2.0",
+                "version": "0.3.0",
                 "visible_choreography": "active",
                 "floating_link_dock": "active",
+                "learning_vault": {
+                    "total_entries": vault_info["total_entries"],
+                    "counts": vault_info["counts"],
+                },
+                "clip_cache": self._cache.stats(),
                 "links_summary": {
                     "permanent_count": links_info["permanent_count"],
                     "temporary_count": links_info["temporary_count"],
@@ -143,6 +165,14 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
         if route == "/api/pipeline/status":
             self._send_json({"ok": True, "pipeline": get_global_gpu_scheduler().get_status()})
             return
+        if route == "/api/vault":
+            bucket = (qs.get("bucket") or [None])[0]
+            project_id = (qs.get("project_id") or [None])[0]
+            self._send_json(self._vault.list_entries(bucket=bucket, project_id=project_id))
+            return
+        if route == "/api/cache/stats":
+            self._send_json(self._cache.stats())
+            return
 
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -159,8 +189,7 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
                 label=body.get("label"),
                 is_demo_virtual=bool(body.get("is_demo_virtual", False)),
             )
-            status = HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST
-            self._send_json(res, status=status)
+            self._send_json(res, status=HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
             return
 
         if route == "/api/links/remove":
@@ -181,6 +210,97 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
             self._send_json(self._lm.seed_demo_links())
             return
 
+        # --- LEARNING VAULT & MULTI-EDITOR STYLE LIBRARY (Sections 6 & 7) ---
+        if route == "/api/vault/entry":
+            res = self._vault.add_entry(
+                bucket=str(body.get("bucket") or ""),
+                title=str(body.get("title") or ""),
+                principle_text=str(body.get("principle_text") or ""),
+                source_type=str(body.get("source_type") or "note"),
+                source_label=str(body.get("source_label") or ""),
+                source_path=str(body.get("source_path") or ""),
+                source_locator=str(body.get("source_locator") or ""),
+                editor_name=str(body.get("editor_name") or ""),
+                project_id=str(body.get("project_id") or ""),
+                tags=body.get("tags") if isinstance(body.get("tags"), list) else [],
+            )
+            self._send_json(res, status=HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+            return
+
+        if route == "/api/vault/update":
+            try:
+                eid = int(body.get("id"))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "Missing numeric entry 'id'."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            res = self._vault.update_entry(
+                eid,
+                title=body.get("title"),
+                principle_text=body.get("principle_text"),
+                bucket=body.get("bucket"),
+                tags=body.get("tags") if isinstance(body.get("tags"), list) else None,
+                source_locator=body.get("source_locator"),
+                editor_name=body.get("editor_name"),
+            )
+            self._send_json(res, status=HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+            return
+
+        if route == "/api/vault/remove":
+            try:
+                eid = int(body.get("id"))
+            except (TypeError, ValueError):
+                self._send_json({"ok": False, "error": "Missing numeric entry 'id'."}, status=HTTPStatus.BAD_REQUEST)
+                return
+            res = self._vault.remove_entry(eid)
+            self._send_json(res, status=HTTPStatus.OK if res.get("ok") else HTTPStatus.NOT_FOUND)
+            return
+
+        if route == "/api/vault/import-timeline":
+            res = self._vault.import_reference_timeline(
+                timeline_path=str(body.get("timeline_path") or ""),
+                editor_name=str(body.get("editor_name") or ""),
+                notes=str(body.get("notes") or ""),
+            )
+            self._send_json(res, status=HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+            return
+
+        if route == "/api/vault/blend-styles":
+            ids = body.get("entry_ids") if isinstance(body.get("entry_ids"), list) else []
+            res = self._vault.blend_editor_styles(ids)
+            self._send_json(res, status=HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST)
+            return
+
+        if route == "/api/vault/seed-examples":
+            self._send_json(self._vault.seed_starter_examples())
+            return
+
+        # --- NATURAL-LANGUAGE INTENT & EDITABLE CREATIVE BRIEF (Sections 4 & 5) ---
+        if route == "/api/brief/generate":
+            clips = body.get("clips") if isinstance(body.get("clips"), list) else get_sample_clips()
+            dur_raw = body.get("target_duration_sec")
+            dur_val = int(dur_raw) if dur_raw not in (None, "") else None
+            res = generate_creative_brief(
+                mode=str(body.get("mode") or "discover_raw"),
+                behavior=str(body.get("behavior") or "suggest_improvements"),
+                prompt=str(body.get("prompt") or ""),
+                story_notes=str(body.get("story_notes") or ""),
+                target_duration_sec=dur_val,
+                clips=clips,
+                learning_vault=self._vault,
+                project_id=str(body.get("project_id") or "default_project"),
+            )
+            self._send_json(res)
+            return
+
+        if route == "/api/cache/invalidate":
+            path = body.get("source_path")
+            if path:
+                removed = self._cache.invalidate_path(str(path))
+                self._send_json({"ok": True, "removed": removed, "disk_files_deleted": 0})
+            else:
+                self._send_json(self._cache.clear_all())
+            return
+
         if route == "/api/autonomous/plan":
             try:
                 dur = int(body.get("target_duration_sec") or 60)
@@ -194,6 +314,9 @@ class KaryaRequestHandler(BaseHTTPRequestHandler):
                 creative_mode=mode,
                 story_prompt=prompt,
                 scheduler=get_global_gpu_scheduler(),
+                clip_cache=self._cache,
+                learning_vault=self._vault,
+                project_id=str(body.get("project_id") or "default_project"),
             )
             self._send_json(res)
             return
@@ -251,8 +374,17 @@ def create_server(
     port: int = 8765,
     link_manager: Optional[LinkManager] = None,
     exports_dir: Optional[Path] = None,
+    learning_vault: Optional[LearningVault] = None,
+    clip_cache: Optional[ClipAnalysisCache] = None,
 ) -> KaryaStudioServer:
-    return KaryaStudioServer((host, port), KaryaRequestHandler, link_manager=link_manager, exports_dir=exports_dir)
+    return KaryaStudioServer(
+        (host, port),
+        KaryaRequestHandler,
+        link_manager=link_manager,
+        exports_dir=exports_dir,
+        learning_vault=learning_vault,
+        clip_cache=clip_cache,
+    )
 
 
 def main() -> int:

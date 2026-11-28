@@ -8,7 +8,8 @@
 
 | Component | Expected Deployment | License / EULA Concern | Distribution Policy for Karya |
 | --- | --- | --- | --- |
-| **DaVinci Resolve Studio 21.1** | User-installed & licensed separately | Proprietary Blackmagic Design EULA | **Never bundle.** Karya connects via Resolve's documented scripting/interchange interfaces only. |
+| **DaVinci Resolve Studio 21.1** | User-installed & licensed separately (host for Karya's Studio & Timeline Cutter) | Proprietary Blackmagic Design EULA | **Never bundle.** Karya connects via Resolve's documented scripting/interchange interfaces only. |
+| **Krita 5.3+** | User-installed separately from `krita.org` (separate host for Storyboard Studio, decoupled from Resolve) | **GPLv3** (open-source; PyQt/Krita Python Docker plugins load in-process inside Krita) | **Never bundle Krita inside a proprietary installer.** Any thin Krita Python bridge plugin that runs inside Krita must be distributed under a GPLv3-compatible license and communicate strictly over localhost HTTP with the separate Karya Storyboard service (which drives local ComfyUI/Ollama/`faster-whisper`/ReportLab). |
 | **User-purchased SFX / Music / LUTs / Transitions** (e.g., Cinetools packs) | Zero-copy user-linked folders | Commercial sample-pack EULAs forbid redistribution | **Never copy or bundle.** Store path references and metadata indices only. |
 
 ---
@@ -49,5 +50,5 @@
 
 No commercial or external installer may be produced until:
 1. Every runtime binary and model weight has an entry with exact version, SHA-256, and verified license text.
-2. GPL/non-commercial items (`FFmpeg GPL build`, `Pedalboard GPLv3`, `ComfyUI GPLv3`, `FLUX.1-dev`, `Storyboard_sketch--FLUX` LoRA) have documented compliance or approved replacements.
+2. GPL/non-commercial items (`FFmpeg GPL build`, `Krita 5.3+ GPLv3` + thin Krita bridge plugin boundary, `Pedalboard GPLv3`, `ComfyUI GPLv3`, `FLUX.1-dev`, `Storyboard_sketch--FLUX` LoRA) have documented compliance or approved replacements.
 3. All third-party notices are generated into a `THIRD_PARTY_LICENSES.txt` shipped alongside the build.
